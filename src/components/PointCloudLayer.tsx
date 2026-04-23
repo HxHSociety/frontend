@@ -86,14 +86,19 @@ export default function PointCloudLayer() {
   const geoRef    = useRef<THREE.BufferGeometry>(null)
   const pointsRef = useRef<THREE.Points>(null)
 
-  // Build position buffer once (node positions never change)
+  // Build position buffer once (node positions never change).
+  // Coordinate convention (confirmed from gltf_convertor and rpim_pc source):
+  //   thermal x_mm → Three.js X  (in-plane horizontal)
+  //   thermal y_mm → Three.js Y  (in-plane depth)
+  //   thermal z_mm → Three.js Z  (height: 0 = PCB top, + = above, − = below)
+  // Direct 1-to-1 mapping — no axis swap required.
   const positions = useMemo<Float32Array>(() => {
     const buf = new Float32Array(pcNodes.length * 3)
     for (let i = 0; i < pcNodes.length; i++) {
       const n      = pcNodes[i]
       buf[i * 3]   = n.x_mm   // Three.js X
-      buf[i * 3+1] = n.z_mm   // Three.js Y (height)
-      buf[i * 3+2] = n.y_mm   // Three.js Z (board depth)
+      buf[i * 3+1] = n.y_mm   // Three.js Y
+      buf[i * 3+2] = n.z_mm   // Three.js Z
     }
     return buf
   }, [pcNodes])

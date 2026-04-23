@@ -78,26 +78,31 @@ function PcbModel() {
       }
     })
 
-    // Compute board mid-plane Y from substrate bounding box
+    // Compute board mid-plane on the Z axis (height axis) from FR4_Substrate bbox.
+    // Convention (confirmed in gltf_convertor and rpim_pc):
+    //   board face = XY plane, Z = thickness / height
+    //   Z = 0 → top surface of PCB
+    //   Top components:    Z centroid > 0
+    //   Bottom components: Z centroid < −total_thickness
     const substrateMesh = allMeshes.find((m) => /^FR4_|^PCB_/.test(m.name))
-    let boardMidY = 0
+    let boardMidZ = 0
     if (substrateMesh) {
       const box = new THREE.Box3().setFromObject(substrateMesh)
-      boardMidY = (box.min.y + box.max.y) / 2
+      boardMidZ = (box.min.z + box.max.z) / 2
     }
 
     // Categorise
-    const pcbMeshes  = allMeshes.filter((m) => /^FR4_|^PCB_/.test(m.name))
-    const compMeshes = allMeshes.filter((m) => m.name.startsWith('Component_'))
+    const pcbMeshes    = allMeshes.filter((m) => /^FR4_|^PCB_/.test(m.name))
+    const compMeshes   = allMeshes.filter((m) => m.name.startsWith('Component_'))
     const solderMeshes = allMeshes.filter((m) => m.name.startsWith('Solder_'))
 
-    // Top vs Bottom by bounding box centroid Y
+    // Top vs Bottom: components above board mid-Z are top-side, below are bottom-side
     const topComps: THREE.Mesh[] = []
     const botComps: THREE.Mesh[] = []
     compMeshes.forEach((m) => {
       const box = new THREE.Box3().setFromObject(m)
-      const cy  = (box.min.y + box.max.y) / 2
-      ;(cy > boardMidY ? topComps : botComps).push(m)
+      const cz  = (box.min.z + box.max.z) / 2
+      ;(cz > boardMidZ ? topComps : botComps).push(m)
     })
 
     const allMeshNames = allMeshes.map((m) => m.name)
