@@ -12,6 +12,14 @@ dist
 dist-ssr
 *.local
 
+# Large binary assets — copy locally, do not commit
+public/*.glb
+public/*.gltf
+public/*.bin
+public/solder_fatigue.json
+public/thermal_summary.csv
+public/thermal_snapshots.csv
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
