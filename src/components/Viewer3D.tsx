@@ -11,6 +11,8 @@ import {
   type JointResult,
   type FatigueData,
 } from '../stores/simStore'
+import { parseThermalCsv } from '../utils/parseThermalCsv'
+import PointCloudLayer from './PointCloudLayer'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -333,7 +335,7 @@ function ArrowMarker({ joint }: { joint: JointResult }) {
   )
 }
 
-// ─── Data loader ──────────────────────────────────────────────────────────────
+// ─── Data loaders ─────────────────────────────────────────────────────────────
 
 function FatigueLoader() {
   const { setFatigueData, setLoading, setError } = useSimStore()
@@ -348,6 +350,26 @@ function FatigueLoader() {
       .then(setFatigueData)
       .catch((e: Error) => setError(e.message))
   }, [setFatigueData, setLoading, setError])
+
+  return null
+}
+
+function ThermalCsvLoader() {
+  const { setPcNodes, setPcLoading, setPcError } = useSimStore()
+
+  useEffect(() => {
+    setPcLoading(true)
+    fetch('/thermal_summary.csv')
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} — thermal_summary.csv not found in public/`)
+        return r.text()
+      })
+      .then((text) => {
+        const nodes = parseThermalCsv(text)
+        setPcNodes(nodes)
+      })
+      .catch((e: Error) => setPcError(e.message))
+  }, [setPcNodes, setPcLoading, setPcError])
 
   return null
 }
@@ -380,6 +402,8 @@ function Scene() {
         dampingFactor={0.08}
       />
 
+      <PointCloudLayer />
+
       <Environment preset="city" background={false} />
       <GizmoHelper alignment="bottom-right" margin={[80, 80]}>
         <GizmoViewport />
@@ -396,6 +420,7 @@ export default function Viewer3D() {
   return (
     <div className="flex-1 relative">
       <FatigueLoader />
+      <ThermalCsvLoader />
       <Canvas
         camera={{ position: [0, 50, 100], fov: 45, near: 0.1, far: 10000 }}
         onPointerMissed={() => { setSelectedJoint(null); selectMesh(null) }}

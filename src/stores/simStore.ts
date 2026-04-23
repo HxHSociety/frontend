@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { ThermalNode } from '../utils/parseThermalCsv'
 
 // ─── Fatigue types ────────────────────────────────────────────────────────────
 
@@ -52,28 +53,35 @@ export const RISK_COLORS_HEX: Record<RiskLevel, number> = {
 // ─── Assembly tree types ──────────────────────────────────────────────────────
 
 export interface AssemblyNode {
-  id: string           // unique: group id (e.g. 'group-top') or GLB mesh name
-  label: string        // display name (prefix-stripped for meshes)
+  id: string
+  label: string
   type: 'root' | 'group' | 'mesh'
-  meshNames: string[]  // all GLB mesh names this node covers
+  meshNames: string[]
   children: AssemblyNode[]
 }
 
+// ─── Point cloud types ────────────────────────────────────────────────────────
+
+export type PcColorMode = 'body' | 'delta_T' | 'T_max' | 'T_min' | 'face_tag'
+
+// Re-export so consumers don't need to import from two places
+export type { ThermalNode }
+
 // ─── Store ────────────────────────────────────────────────────────────────────
 
-type ColorMode = 'risk' | 'thermal'
+type FatigueColorMode = 'risk' | 'thermal'
 
 interface SimState {
   // ── Fatigue ──
   fatigueData:   FatigueData | null
   selectedJoint: JointResult | null
-  colorMode:     ColorMode
+  colorMode:     FatigueColorMode
   isLoading:     boolean
   error:         string | null
 
   setFatigueData:   (data: FatigueData) => void
   setSelectedJoint: (joint: JointResult | null) => void
-  setColorMode:     (mode: ColorMode) => void
+  setColorMode:     (mode: FatigueColorMode) => void
   setLoading:       (loading: boolean) => void
   setError:         (err: string | null) => void
 
@@ -89,6 +97,21 @@ interface SimState {
   isolate:          (meshNames: string[]) => void
   showAll:          () => void
   hideAll:          (allMeshNames: string[]) => void
+
+  // ── Point cloud ──
+  pcNodes:       ThermalNode[]
+  pcVisible:     boolean
+  pcColorMode:   PcColorMode
+  pcPointSize:   number
+  pcLoading:     boolean
+  pcError:       string | null
+
+  setPcNodes:     (nodes: ThermalNode[]) => void
+  setPcVisible:   (v: boolean) => void
+  setPcColorMode: (mode: PcColorMode) => void
+  setPcPointSize: (size: number) => void
+  setPcLoading:   (v: boolean) => void
+  setPcError:     (err: string | null) => void
 }
 
 export const useSimStore = create<SimState>((set) => ({
@@ -137,4 +160,19 @@ export const useSimStore = create<SimState>((set) => ({
     hiddenMeshes:      new Set(allMeshNames),
     isolatedMeshNames: [],
   }),
+
+  // ── Point cloud defaults ──
+  pcNodes:     [],
+  pcVisible:   false,
+  pcColorMode: 'body',
+  pcPointSize: 2,
+  pcLoading:   false,
+  pcError:     null,
+
+  setPcNodes:     (nodes) => set({ pcNodes: nodes, pcLoading: false, pcError: null }),
+  setPcVisible:   (v)     => set({ pcVisible: v }),
+  setPcColorMode: (mode)  => set({ pcColorMode: mode }),
+  setPcPointSize: (size)  => set({ pcPointSize: size }),
+  setPcLoading:   (v)     => set({ pcLoading: v }),
+  setPcError:     (err)   => set({ pcError: err, pcLoading: false }),
 }))

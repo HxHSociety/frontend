@@ -1,13 +1,24 @@
-import { useSimStore } from '../stores/simStore'
+import { useSimStore, type PcColorMode } from '../stores/simStore'
+import { PC_COLOR_MODE_LABELS } from './PointCloudLayer'
+
+const PC_MODES: PcColorMode[] = ['body', 'delta_T', 'T_max', 'T_min', 'face_tag']
 
 export default function Toolbar() {
-  const { fatigueData, colorMode, setColorMode } = useSimStore()
+  const {
+    fatigueData, colorMode, setColorMode,
+    pcVisible, setPcVisible,
+    pcColorMode, setPcColorMode,
+    pcPointSize, setPcPointSize,
+    pcNodes, pcLoading, pcError,
+  } = useSimStore()
+
   const summary = fatigueData?.summary
 
   return (
-    <header className="flex items-center gap-4 px-5 py-3 bg-[#0f0f1a] border-b border-white/10 select-none shrink-0">
+    <header className="flex items-center gap-3 px-4 py-2.5 bg-[#0f0f1a] border-b border-white/10 select-none shrink-0">
+
       {/* Brand */}
-      <div className="flex items-center gap-2 mr-4">
+      <div className="flex items-center gap-2 mr-3">
         <div className="w-7 h-7 rounded-md bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center text-white text-xs font-bold">
           EX
         </div>
@@ -16,7 +27,89 @@ export default function Toolbar() {
         <span className="text-white/50 text-xs">Reliability Workbench</span>
       </div>
 
-      {/* Spacer */}
+      <div className="w-px h-5 bg-white/10 shrink-0" />
+
+      {/* ── Point cloud section ─────────────────────────────────────────────── */}
+      <div className="flex items-center gap-2">
+        {/* Toggle button */}
+        <button
+          onClick={() => setPcVisible(!pcVisible)}
+          disabled={pcNodes.length === 0 && !pcLoading}
+          title={
+            pcError
+              ? `Error: ${pcError}`
+              : pcNodes.length === 0
+              ? 'Copy thermal_summary.csv to frontend/public/ to enable'
+              : pcVisible
+              ? 'Hide point cloud'
+              : `Show ${pcNodes.length.toLocaleString()} mesh nodes`
+          }
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all
+            ${pcVisible
+              ? 'bg-violet-600/30 border-violet-500/50 text-violet-300'
+              : pcNodes.length > 0
+              ? 'bg-white/5 border-white/10 text-white/60 hover:text-white/90 hover:bg-white/8'
+              : 'bg-white/[0.03] border-white/5 text-white/25 cursor-not-allowed'
+            }`}
+        >
+          {/* Point cloud icon */}
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="4"  cy="4"  r="2.2"/>
+            <circle cx="12" cy="3"  r="2.2"/>
+            <circle cx="20" cy="5"  r="2.2"/>
+            <circle cx="2"  cy="12" r="2.2"/>
+            <circle cx="10" cy="11" r="2.2"/>
+            <circle cx="18" cy="12" r="2.2"/>
+            <circle cx="6"  cy="20" r="2.2"/>
+            <circle cx="14" cy="19" r="2.2"/>
+            <circle cx="21" cy="20" r="2.2"/>
+          </svg>
+          {pcLoading
+            ? 'Loading…'
+            : pcNodes.length > 0
+            ? `Points ${pcNodes.length >= 1000 ? `${(pcNodes.length / 1000).toFixed(0)}k` : pcNodes.length}`
+            : 'No CSV'}
+        </button>
+
+        {/* Color mode selector — only when visible */}
+        {pcVisible && pcNodes.length > 0 && (
+          <div className="flex items-center gap-0.5 bg-white/5 rounded-lg p-0.5">
+            {PC_MODES.map((mode) => (
+              <button
+                key={mode}
+                onClick={() => setPcColorMode(mode)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors ${
+                  pcColorMode === mode
+                    ? 'bg-violet-600 text-white'
+                    : 'text-white/45 hover:text-white/75'
+                }`}
+              >
+                {PC_COLOR_MODE_LABELS[mode]}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Point size control — only when visible */}
+        {pcVisible && pcNodes.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            <span className="text-white/35 text-[10px]">pt</span>
+            <input
+              type="range"
+              min={1}
+              max={6}
+              step={0.5}
+              value={pcPointSize}
+              onChange={(e) => setPcPointSize(parseFloat(e.target.value))}
+              className="w-16 accent-violet-500 cursor-pointer"
+              title={`Point size: ${pcPointSize}px`}
+            />
+            <span className="text-white/45 text-[10px] w-5">{pcPointSize}</span>
+          </div>
+        )}
+      </div>
+
+      {/* ── Spacer ──────────────────────────────────────────────────────────── */}
       <div className="flex-1" />
 
       {/* Risk pill counts */}
@@ -45,10 +138,9 @@ export default function Toolbar() {
         </div>
       )}
 
-      {/* Divider */}
       {summary && <div className="w-px h-5 bg-white/10" />}
 
-      {/* Colour mode toggle */}
+      {/* Fatigue colour mode toggle (for solder joint spheres) */}
       <div className="flex items-center gap-1 bg-white/5 rounded-lg p-1">
         <button
           onClick={() => setColorMode('risk')}
