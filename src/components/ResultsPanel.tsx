@@ -4,7 +4,6 @@ import {
   RISK_COLORS,
   type JointResult,
   type RiskLevel,
-  type ThermalNode,
 } from '../stores/simStore'
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
