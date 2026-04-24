@@ -18,6 +18,29 @@ function ThermalLegend({ min, max, label }: { min: number; max: number; label: s
   )
 }
 
+/** Tooltip descriptions for each point-cloud colour mode. */
+const PC_MODE_TIPS: Record<PcColorMode, string> = {
+  body:
+    'Body — unique hue per component body name (for spatial identification).',
+  delta_T:
+    'ΔT — temperature swing at each node: T_max − T_min (°C). ' +
+    'This is the primary thermal driver of solder fatigue. ' +
+    'Higher ΔT → more viscoplastic strain → shorter joint life. ' +
+    'Blue = low swing, Red = high swing.',
+  T_max:
+    'T max — peak temperature at each node during the hot dwell (+125 °C chamber for TC-B). ' +
+    'Components with poor thermal conduction run hotter than the prescribed BC. ' +
+    'Blue = cooler, Red = hotter.',
+  T_min:
+    'T min — minimum temperature at each node during the cold dwell (−55 °C chamber for TC-B). ' +
+    'Interior nodes thermally lag the chamber; they never reach as cold as the PCB surface. ' +
+    'Blue = coldest, Red = warmest.',
+  face_tag:
+    'Face — surface classification of each solver node: ' +
+    'Grey=Volume interior, Blue=Top surface, Orange=Bottom surface, ' +
+    'Green=Side wall, Purple=Edge node.',
+}
+
 const PC_MODES: PcColorMode[] = ['body', 'delta_T', 'T_max', 'T_min', 'face_tag']
 
 export default function Toolbar() {
@@ -31,6 +54,16 @@ export default function Toolbar() {
   } = useSimStore()
 
   const summary = fatigueData?.summary
+
+  // Solder-joint ΔT range (for legend + uniformity warning)
+  const solderDeltaTRange = (() => {
+    const joints = fatigueData?.top10_most_critical ?? []
+    if (joints.length === 0) return null
+    const vals = joints.map((j) => j.delta_T_c)
+    const min = Math.min(...vals)
+    const max = Math.max(...vals)
+    return { min, max, uniform: max - min < 0.5 }
+  })()
 
   return (
     <header className="flex items-center gap-3 px-4 py-2.5 bg-[#0f0f1a] border-b border-white/10 select-none shrink-0">
@@ -96,6 +129,7 @@ export default function Toolbar() {
               <button
                 key={mode}
                 onClick={() => setPcColorMode(mode)}
+                title={PC_MODE_TIPS[mode]}
                 className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors ${
                   pcColorMode === mode
                     ? 'bg-violet-600 text-white'
@@ -177,27 +211,40 @@ export default function Toolbar() {
       {summary && <div className="w-px h-5 bg-white/10" />}
 
       {/* Fatigue colour mode toggle (for solder joint spheres) */}
-      <div className="flex items-center gap-1 bg-white/5 rounded-lg p-1">
-        <button
-          onClick={() => setColorMode('risk')}
-          className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-            colorMode === 'risk'
-              ? 'bg-blue-600 text-white'
-              : 'text-white/50 hover:text-white/80'
-          }`}
-        >
-          Risk
-        </button>
-        <button
-          onClick={() => setColorMode('thermal')}
-          className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-            colorMode === 'thermal'
-              ? 'bg-blue-600 text-white'
-              : 'text-white/50 hover:text-white/80'
-          }`}
-        >
-          ΔT
-        </button>
+      <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 bg-white/5 rounded-lg p-1">
+          <button
+            onClick={() => setColorMode('risk')}
+            title="Risk — sphere colour shows failure risk category: Critical (red) / At Risk (orange) / Marginal (yellow) / Safe (green). Based on Darveaux Nf cycles-to-failure."
+            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+              colorMode === 'risk'
+                ? 'bg-blue-600 text-white'
+                : 'text-white/50 hover:text-white/80'
+            }`}
+          >
+            Risk
+          </button>
+          <button
+            onClick={() => setColorMode('thermal')}
+            title="ΔT — sphere colour shows local temperature excursion at each joint (T_max − T_min). Blue = small swing, Red = large swing. Joints with higher ΔT experience more viscoplastic creep strain and fail sooner."
+            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+              colorMode === 'thermal'
+                ? 'bg-blue-600 text-white'
+                : 'text-white/50 hover:text-white/80'
+            }`}
+          >
+            ΔT
+          </button>
+        </div>
+        {/* Warn if all joints have the same ΔT — color change will look uniform */}
+        {colorMode === 'thermal' && solderDeltaTRange?.uniform && (
+          <span
+            className="text-yellow-400/70 text-[9px] max-w-[90px] leading-tight"
+            title={`All shown joints share ΔT ≈ ${solderDeltaTRange.min.toFixed(0)} °C (full prescribed BC range). No spatial gradient to display.`}
+          >
+            ⚠ Uniform ΔT — no gradient
+          </span>
+        )}
       </div>
     </header>
   )

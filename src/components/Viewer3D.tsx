@@ -1,4 +1,4 @@
-import { Canvas } from '@react-three/fiber'
+import { Canvas, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, useGLTF, Environment, GizmoHelper, GizmoViewport, Html } from '@react-three/drei'
 import { Suspense, useEffect, useRef, useMemo } from 'react'
@@ -39,6 +39,7 @@ function leafNode(mesh: THREE.Mesh, ...prefixes: string[]): AssemblyNode {
 
 function PcbModel() {
   const { scene, nodes } = useGLTF('/model.glb')
+  const { camera, controls } = useThree()
 
   const {
     setAssemblyTree,
@@ -53,6 +54,7 @@ function PcbModel() {
   const originalEmissive = useRef<Map<string, { color: THREE.Color; intensity: number }>>(new Map())
   const originalOpacity  = useRef<Map<string, { opacity: number; transparent: boolean }>>(new Map())
   const materialCloned   = useRef<Set<string>>(new Set())
+  const didFit           = useRef(false)
 
   // ── Effect 1: DoubleSide pass (runs once per scene load) ─────────────────
   useEffect(() => {
@@ -70,7 +72,7 @@ function PcbModel() {
     })
   }, [scene])
 
-  // ── Effect 2: Build assembly tree (runs once after load) ─────────────────
+  // ── Effect 2: Build assembly tree + auto-fit camera (runs once after load) ──
   useEffect(() => {
     // Collect all named mesh objects
     const allMeshes: THREE.Mesh[] = []
@@ -80,17 +82,16 @@ function PcbModel() {
       }
     })
 
-    // Compute board mid-plane on the Z axis (height axis) from FR4_Substrate bbox.
-    // Convention (confirmed in gltf_convertor and rpim_pc):
-    //   board face = XY plane, Z = thickness / height
-    //   Z = 0 → top surface of PCB
-    //   Top components:    Z centroid > 0
-    //   Bottom components: Z centroid < −total_thickness
+    // Coordinate system (confirmed from gltf_convertor/src/export_gltf.rs):
+    //   vertex = [x_mm, y_mm, z_mm] written directly → Three.js XYZ
+    //   board extends in the XY plane (x and y are in-plane board coordinates)
+    //   Z = 0 → PCB top surface;  Z > 0 → above PCB (top components);
+    //   Z < 0 → inside / below PCB  (−total_thickness → bottom surface)
     const substrateMesh = allMeshes.find((m) => /^FR4_|^PCB_/.test(m.name))
     let boardMidZ = 0
     if (substrateMesh) {
       const box = new THREE.Box3().setFromObject(substrateMesh)
-      boardMidZ = (box.min.z + box.max.z) / 2
+      boardMidZ = (box.min.z + box.max.z) / 2  // ≈ −pcbThickness/2
     }
 
     // Categorise
@@ -98,7 +99,7 @@ function PcbModel() {
     const compMeshes   = allMeshes.filter((m) => m.name.startsWith('Component_'))
     const solderMeshes = allMeshes.filter((m) => m.name.startsWith('Solder_'))
 
-    // Top vs Bottom: components above board mid-Z are top-side, below are bottom-side
+    // Top vs Bottom: Z centroid above board mid-Z → top-side (Z > 0 region)
     const topComps: THREE.Mesh[] = []
     const botComps: THREE.Mesh[] = []
     compMeshes.forEach((m) => {
@@ -145,9 +146,38 @@ function PcbModel() {
         },
       ],
     }
-
     setAssemblyTree(tree)
-  }, [scene, nodes, setAssemblyTree])
+
+    // ── Auto-fit camera to board bounding box (first load only) ─────────────
+    if (!didFit.current && allMeshes.length > 0) {
+      const bbox = new THREE.Box3()
+      allMeshes.forEach((m) => bbox.expandByObject(m))
+      if (!bbox.isEmpty()) {
+        const center = new THREE.Vector3()
+        const size   = new THREE.Vector3()
+        bbox.getCenter(center)
+        bbox.getSize(size)
+
+        // Board lies in XY; fit by the larger of X/Y extents
+        const maxXY  = Math.max(size.x, size.y)
+        const fovRad = (camera as THREE.PerspectiveCamera).fov * (Math.PI / 180)
+        const dist   = (maxXY / 2) / Math.tan(fovRad / 2) * 1.3
+
+        // Position: above the board center, slightly in front (negative Y = forward for this board)
+        camera.position.set(center.x, center.y - maxXY * 0.25, center.z + dist)
+        camera.lookAt(center)
+        camera.updateMatrixWorld()
+
+        if (controls) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const ctrl = controls as any
+          ctrl.target.copy(center)
+          ctrl.update()
+        }
+        didFit.current = true
+      }
+    }
+  }, [scene, nodes, setAssemblyTree, camera, controls])
 
   // ── Effect 3: Apply visibility + highlight + X-ray reactively ───────────
   useEffect(() => {
@@ -261,7 +291,8 @@ function SolderJoints({ joints }: { joints: JointResult[] }) {
       const isSelected = selectedJoint?.joint_id === j.joint_id
       const scale      = isSelected ? 1.8 : selectedJoint ? 0.8 : 1.0
 
-      dummy.position.set(j.x_mm, 1.5, j.y_mm)
+      // Board is in the XY plane; Z is height. Solder joint sits at z ≈ 1.5mm above PCB top.
+      dummy.position.set(j.x_mm, j.y_mm, 1.5)
       dummy.scale.setScalar(scale)
       dummy.updateMatrix()
       mesh.setMatrixAt(i, dummy.matrix)
@@ -304,8 +335,11 @@ function SolderJoints({ joints }: { joints: JointResult[] }) {
 }
 
 // ─── Arrow marker ─────────────────────────────────────────────────────────────
-
-const BASE_Y  = 1.5
+//
+// Board is XY-plane, Z = height (0 = PCB top, +Z = above board).
+// Arrow tip touches the joint at z≈1.5mm; shaft + label extend upward in +Z.
+//
+const BASE_Z  = 2.0      // mm above PCB top (just above solder sphere)
 const SHAFT_H = 22
 const HEAD_H  = 5
 const HEAD_R  = 1.8
@@ -314,21 +348,31 @@ const SHAFT_R = 0.35
 function ArrowMarker({ joint }: { joint: JointResult }) {
   const color      = RISK_COLORS[joint.risk]
   const threeColor = new THREE.Color(color)
-  const shaftCentre = BASE_Y + HEAD_H + SHAFT_H / 2
-  const labelY      = BASE_Y + HEAD_H + SHAFT_H + 2
-  const coneY       = BASE_Y + HEAD_H / 2
+
+  // Z positions along the vertical arrow (tip→base→shaft→label)
+  const tipZ        = BASE_Z                          // arrow tip (pointing down to joint)
+  const coneBaseZ   = BASE_Z + HEAD_H                // top of cone / bottom of shaft
+  const shaftCentreZ = coneBaseZ + SHAFT_H / 2
+  const labelZ      = coneBaseZ + SHAFT_H + 2
+
+  // ConeGeometry default axis is local +Y.
+  // Rotation [+π/2, 0, 0] maps local +Y → world −Z, so tip points in −Z (downward).
+  // The cone is centred between tipZ and coneBaseZ:
+  const coneCentreZ = (tipZ + coneBaseZ) / 2
 
   return (
-    <group position={[joint.x_mm, 0, joint.y_mm]}>
-      <mesh position={[0, coneY, 0]} rotation={[0, 0, Math.PI]}>
+    <group position={[joint.x_mm, joint.y_mm, 0]}>
+      {/* Cone — tip points down toward the joint (−Z) */}
+      <mesh position={[0, 0, coneCentreZ]} rotation={[Math.PI / 2, 0, 0]}>
         <coneGeometry args={[HEAD_R, HEAD_H, 16]} />
         <meshStandardMaterial color={threeColor} toneMapped={false} />
       </mesh>
-      <mesh position={[0, shaftCentre, 0]}>
+      {/* Shaft — cylinder default axis is local +Y; rotate to align with +Z */}
+      <mesh position={[0, 0, shaftCentreZ]} rotation={[Math.PI / 2, 0, 0]}>
         <cylinderGeometry args={[SHAFT_R, SHAFT_R, SHAFT_H, 8]} />
         <meshStandardMaterial color={threeColor} toneMapped={false} />
       </mesh>
-      <Html position={[0, labelY, 0]} center style={{ pointerEvents: 'none' }}>
+      <Html position={[0, 0, labelZ]} center style={{ pointerEvents: 'none' }}>
         <div
           style={{ borderColor: color + 'aa' }}
           className="bg-[#0d0d1a]/95 border rounded-xl px-3 py-2 backdrop-blur-sm shadow-2xl whitespace-nowrap"
