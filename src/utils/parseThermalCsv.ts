@@ -82,6 +82,51 @@ export function nodeRange(
   return { min, max }
 }
 
+/**
+ * Smart range for thermal colour mapping.
+ *
+ * PCB S_top / S_bot nodes are Dirichlet-prescribed (pinned to the chamber BC),
+ * so they always span the full cycle range (-55 → +125 °C for TC-B) with zero
+ * spatial variation. Including them would compress the entire interesting
+ * component-level variation into a sliver of the colour ramp.
+ *
+ * Strategy:
+ *  1. Try "free" nodes only: exclude PCB Dirichlet face nodes (S_top / S_bot)
+ *     and adiabatic edge nodes (E_*) — these have no useful spatial signal.
+ *  2. If no free nodes remain, fall back to percentile clamping on all nodes
+ *     (2nd – 98th percentile) to at least reduce outlier dominance.
+ *  3. If range is degenerate (max ≤ min + 0.1 °C), widen by ±1 °C so the
+ *     ramp always renders something visible.
+ */
+export function smartNodeRange(
+  nodes: ThermalNode[],
+  field: 'T_min_c' | 'T_max_c' | 'delta_T_c',
+): { min: number; max: number; note: string } {
+  // Nodes that carry real spatial information (component bodies, interior PCB)
+  const freeNodes = nodes.filter(
+    (n) =>
+      !n.face_tag.startsWith('S_top') &&
+      !n.face_tag.startsWith('S_bot') &&
+      !n.face_tag.startsWith('E_'),
+  )
+
+  const source = freeNodes.length > 0 ? freeNodes : nodes
+
+  // Collect and sort values for percentile trimming
+  const vals = source.map((n) => n[field]).sort((a, b) => a - b)
+  const lo   = vals[Math.floor(0.02 * vals.length)]
+  const hi   = vals[Math.floor(0.98 * vals.length)]
+
+  const min = lo
+  const max = hi > lo + 0.1 ? hi : lo + 1   // guard degenerate range
+
+  const note = freeNodes.length > 0
+    ? `${freeNodes.length.toLocaleString()} free nodes`
+    : `all nodes (percentile)`
+
+  return { min, max, note }
+}
+
 /** Stable deterministic hue [0,1] from a string (djb2 hash). */
 export function bodyHue(name: string): number {
   let h = 5381

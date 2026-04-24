@@ -4,30 +4,35 @@
  * Renders RPIM thermal solver nodes as a THREE.Points cloud overlaid on the
  * 3D assembly.  Positions come from thermal_summary.csv (x_mm, y_mm, z_mm).
  *
- * Coordinate mapping (thermal → Three.js):
- *   thermal x_mm → Three.js X
- *   thermal z_mm → Three.js Y  (vertical / height axis)
- *   thermal y_mm → Three.js Z  (depth / board-plane axis)
+ * Coordinate mapping (confirmed from gltf_convertor + rpim_pc source):
+ *   thermal x_mm → Three.js X  (in-plane horizontal)
+ *   thermal y_mm → Three.js Y  (in-plane depth)
+ *   thermal z_mm → Three.js Z  (height: 0 = PCB top, + above, − below)
  *
  * Color modes:
  *   body     — unique hue per body_name (djb2 hash)
- *   delta_T  — blue → red ramp over delta_T_c range
- *   T_max    — blue → red ramp over T_max_c range
- *   T_min    — blue → red ramp over T_min_c range
+ *   delta_T  — smart-range blue→red ramp (excludes Dirichlet BC nodes)
+ *   T_max    — smart-range blue→red ramp
+ *   T_min    — smart-range blue→red ramp
  *   face_tag — fixed palette: V=grey, S_top=blue, S_bot=orange, side=green, E=purple
+ *
+ * Smart range: PCB S_top/S_bot nodes are Dirichlet-prescribed (always span
+ * the full −55→+125 °C cycle) and would flatten any per-component gradient.
+ * They are excluded from range calculation so the ramp reveals the real
+ * spatial variation across freely-solved component and interior nodes.
  */
 
 import { useRef, useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { useSimStore } from '../stores/simStore'
-import { nodeRange, bodyHue } from '../utils/parseThermalCsv'
+import { smartNodeRange, bodyHue } from '../utils/parseThermalCsv'
 import type { ThermalNode, PcColorMode } from '../stores/simStore'
 
 // ─── Colour helpers ───────────────────────────────────────────────────────────
 
-/** Blue → red thermal ramp (HSL 240° → 0°). */
+/** Blue (cold) → red (hot) thermal ramp using HSL. */
 function thermalRamp(value: number, min: number, max: number, out: THREE.Color) {
-  const t = max > min ? (value - min) / (max - min) : 0.5
+  const t = max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0.5
   out.setHSL((1 - t) * 0.667, 1.0, 0.5)
 }
 
@@ -41,9 +46,9 @@ function faceColor(tag: string, out: THREE.Color) {
   if (tag in FACE_PALETTE) {
     out.copy(FACE_PALETTE[tag])
   } else if (tag.startsWith('S_side')) {
-    out.setHex(0x44cc88)   // green — side surfaces
+    out.setHex(0x44cc88)   // green  — side surfaces
   } else if (tag.startsWith('E_')) {
-    out.setHex(0xbb55ff)   // purple — edges
+    out.setHex(0xbb55ff)   // purple — edge nodes
   } else {
     out.setHex(0xaaaaaa)
   }
@@ -51,25 +56,21 @@ function faceColor(tag: string, out: THREE.Color) {
 
 /** Build a Float32Array of RGB colours for the given mode. */
 function buildColors(
-  nodes:     ThermalNode[],
-  mode:      PcColorMode,
+  nodes:  ThermalNode[],
+  mode:   PcColorMode,
+  rng:    { min: number; max: number },
 ): Float32Array {
   const colors = new Float32Array(nodes.length * 3)
   const c      = new THREE.Color()
 
-  let rng: { min: number; max: number } | undefined
-  if (mode === 'delta_T') rng = nodeRange(nodes, 'delta_T_c')
-  if (mode === 'T_max')   rng = nodeRange(nodes, 'T_max_c')
-  if (mode === 'T_min')   rng = nodeRange(nodes, 'T_min_c')
-
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]
     switch (mode) {
-      case 'body':    c.setHSL(bodyHue(n.body_name), 0.72, 0.55);                 break
-      case 'delta_T': thermalRamp(n.delta_T_c, rng!.min, rng!.max, c);            break
-      case 'T_max':   thermalRamp(n.T_max_c,   rng!.min, rng!.max, c);            break
-      case 'T_min':   thermalRamp(n.T_min_c,   rng!.min, rng!.max, c);            break
-      case 'face_tag':faceColor(n.face_tag, c);                                   break
+      case 'body':     c.setHSL(bodyHue(n.body_name), 0.72, 0.55);       break
+      case 'delta_T':  thermalRamp(n.delta_T_c, rng.min, rng.max, c);    break
+      case 'T_max':    thermalRamp(n.T_max_c,   rng.min, rng.max, c);    break
+      case 'T_min':    thermalRamp(n.T_min_c,   rng.min, rng.max, c);    break
+      case 'face_tag': faceColor(n.face_tag, c);                          break
     }
     colors[i * 3]     = c.r
     colors[i * 3 + 1] = c.g
@@ -81,21 +82,39 @@ function buildColors(
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function PointCloudLayer() {
-  const { pcNodes, pcVisible, pcColorMode, pcPointSize } = useSimStore()
+  const {
+    pcNodes, pcVisible, pcColorMode, pcPointSize,
+    setPcThermalRange,
+  } = useSimStore()
 
   const geoRef    = useRef<THREE.BufferGeometry>(null)
   const pointsRef = useRef<THREE.Points>(null)
 
-  // Build position buffer once (node positions never change).
-  // Coordinate convention (confirmed from gltf_convertor and rpim_pc source):
-  //   thermal x_mm → Three.js X  (in-plane horizontal)
-  //   thermal y_mm → Three.js Y  (in-plane depth)
-  //   thermal z_mm → Three.js Z  (height: 0 = PCB top, + = above, − = below)
-  // Direct 1-to-1 mapping — no axis swap required.
+  // Compute smart range for the active thermal mode (excludes Dirichlet BC nodes)
+  const thermalRange = useMemo(() => {
+    if (pcNodes.length === 0 || pcColorMode === 'body' || pcColorMode === 'face_tag') {
+      return { min: 0, max: 1, note: '' }
+    }
+    const field =
+      pcColorMode === 'delta_T' ? 'delta_T_c' :
+      pcColorMode === 'T_max'   ? 'T_max_c'   : 'T_min_c'
+    return smartNodeRange(pcNodes, field)
+  }, [pcNodes, pcColorMode])
+
+  // Publish active range to store so Toolbar legend can read it
+  useEffect(() => {
+    if (pcColorMode !== 'body' && pcColorMode !== 'face_tag') {
+      setPcThermalRange(thermalRange)
+    } else {
+      setPcThermalRange(null)
+    }
+  }, [thermalRange, pcColorMode, setPcThermalRange])
+
+  // Build position buffer once (node positions never change)
   const positions = useMemo<Float32Array>(() => {
     const buf = new Float32Array(pcNodes.length * 3)
     for (let i = 0; i < pcNodes.length; i++) {
-      const n      = pcNodes[i]
+      const n    = pcNodes[i]
       buf[i * 3]   = n.x_mm   // Three.js X
       buf[i * 3+1] = n.y_mm   // Three.js Y
       buf[i * 3+2] = n.z_mm   // Three.js Z
@@ -103,7 +122,7 @@ export default function PointCloudLayer() {
     return buf
   }, [pcNodes])
 
-  // Upload positions to geometry when nodes change
+  // Upload positions when nodes change
   useEffect(() => {
     const geo = geoRef.current
     if (!geo || pcNodes.length === 0) return
@@ -111,14 +130,14 @@ export default function PointCloudLayer() {
     geo.computeBoundingSphere()
   }, [pcNodes, positions])
 
-  // Recompute and upload colours when mode or nodes change
+  // Recompute and upload colours when mode, range, or nodes change
   useEffect(() => {
     const geo = geoRef.current
     if (!geo || pcNodes.length === 0) return
-    const colors = buildColors(pcNodes, pcColorMode)
+    const colors = buildColors(pcNodes, pcColorMode, thermalRange)
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     geo.attributes.color.needsUpdate = true
-  }, [pcNodes, pcColorMode])
+  }, [pcNodes, pcColorMode, thermalRange])
 
   // Visibility toggle
   useEffect(() => {
@@ -135,7 +154,7 @@ export default function PointCloudLayer() {
         size={pcPointSize}
         sizeAttenuation={false}
         depthWrite={false}
-        depthTest={false}   // always render on top — nodes inside PCB geometry are visible
+        depthTest={false}
         transparent
         opacity={0.9}
       />
@@ -143,7 +162,7 @@ export default function PointCloudLayer() {
   )
 }
 
-// ─── Legend data (exported for Toolbar use) ───────────────────────────────────
+// ─── Legend data (exported for Toolbar) ──────────────────────────────────────
 
 export const PC_COLOR_MODE_LABELS: Record<PcColorMode, string> = {
   body:     'Body',

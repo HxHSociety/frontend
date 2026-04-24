@@ -1,6 +1,23 @@
 import { useSimStore, type PcColorMode } from '../stores/simStore'
 import { PC_COLOR_MODE_LABELS } from './PointCloudLayer'
 
+/** Blue→red gradient legend bar with labelled endpoints. */
+function ThermalLegend({ min, max, label }: { min: number; max: number; label: string }) {
+  const fmt = (v: number) =>
+    Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1)
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-white/35 text-[9px] tabular-nums w-10 text-right">{fmt(min)}°</span>
+      <div
+        className="h-2.5 w-20 rounded-sm shrink-0"
+        style={{ background: 'linear-gradient(to right, #0000ff, #00ffff, #00ff00, #ffff00, #ff0000)' }}
+        title={`${label}: ${fmt(min)} → ${fmt(max)} °C`}
+      />
+      <span className="text-white/35 text-[9px] tabular-nums w-10">{fmt(max)}°</span>
+    </div>
+  )
+}
+
 const PC_MODES: PcColorMode[] = ['body', 'delta_T', 'T_max', 'T_min', 'face_tag']
 
 export default function Toolbar() {
@@ -10,6 +27,7 @@ export default function Toolbar() {
     pcColorMode, setPcColorMode,
     pcPointSize, setPcPointSize,
     pcNodes, pcLoading, pcError,
+    pcThermalRange,
   } = useSimStore()
 
   const summary = fatigueData?.summary
@@ -106,6 +124,24 @@ export default function Toolbar() {
             />
             <span className="text-white/45 text-[10px] w-5">{pcPointSize}</span>
           </div>
+        )}
+
+        {/* Thermal legend — only when a thermal mode is active and range is computed */}
+        {pcVisible && pcThermalRange && (
+          <>
+            <div className="w-px h-4 bg-white/10" />
+            <ThermalLegend
+              min={pcThermalRange.min}
+              max={pcThermalRange.max}
+              label={PC_COLOR_MODE_LABELS[pcColorMode]}
+            />
+            <span
+              className="text-white/25 text-[9px]"
+              title={`Range source: ${pcThermalRange.note}`}
+            >
+              ⓘ
+            </span>
+          </>
         )}
       </div>
 

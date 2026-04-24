@@ -99,19 +99,21 @@ interface SimState {
   hideAll:          (allMeshNames: string[]) => void
 
   // ── Point cloud ──
-  pcNodes:       ThermalNode[]
-  pcVisible:     boolean
-  pcColorMode:   PcColorMode
-  pcPointSize:   number
-  pcLoading:     boolean
-  pcError:       string | null
+  pcNodes:        ThermalNode[]
+  pcVisible:      boolean
+  pcColorMode:    PcColorMode
+  pcPointSize:    number
+  pcLoading:      boolean
+  pcError:        string | null
+  pcThermalRange: { min: number; max: number; note: string } | null
 
-  setPcNodes:     (nodes: ThermalNode[]) => void
-  setPcVisible:   (v: boolean) => void
-  setPcColorMode: (mode: PcColorMode) => void
-  setPcPointSize: (size: number) => void
-  setPcLoading:   (v: boolean) => void
-  setPcError:     (err: string | null) => void
+  setPcNodes:         (nodes: ThermalNode[]) => void
+  setPcVisible:       (v: boolean) => void
+  setPcColorMode:     (mode: PcColorMode) => void
+  setPcPointSize:     (size: number) => void
+  setPcLoading:       (v: boolean) => void
+  setPcError:         (err: string | null) => void
+  setPcThermalRange:  (r: { min: number; max: number; note: string } | null) => void
 }
 
 export const useSimStore = create<SimState>((set) => ({
@@ -162,17 +164,19 @@ export const useSimStore = create<SimState>((set) => ({
   }),
 
   // ── Point cloud defaults ──
-  pcNodes:     [],
-  pcVisible:   false,
-  pcColorMode: 'body',
-  pcPointSize: 2,
-  pcLoading:   false,
-  pcError:     null,
+  pcNodes:        [],
+  pcVisible:      false,
+  pcColorMode:    'body',
+  pcPointSize:    2,
+  pcLoading:      false,
+  pcError:        null,
+  pcThermalRange: null,
 
-  setPcNodes:     (nodes) => set({ pcNodes: nodes, pcLoading: false, pcError: null }),
-  setPcVisible:   (v)     => set({ pcVisible: v }),
-  setPcColorMode: (mode)  => set({ pcColorMode: mode }),
-  setPcPointSize: (size)  => set({ pcPointSize: size }),
-  setPcLoading:   (v)     => set({ pcLoading: v }),
-  setPcError:     (err)   => set({ pcError: err, pcLoading: false }),
+  setPcNodes:        (nodes) => set({ pcNodes: nodes, pcLoading: false, pcError: null }),
+  setPcVisible:      (v)     => set({ pcVisible: v }),
+  setPcColorMode:    (mode)  => set({ pcColorMode: mode }),
+  setPcPointSize:    (size)  => set({ pcPointSize: size }),
+  setPcLoading:      (v)     => set({ pcLoading: v }),
+  setPcError:        (err)   => set({ pcError: err, pcLoading: false }),
+  setPcThermalRange: (r)     => set({ pcThermalRange: r }),
 }))
