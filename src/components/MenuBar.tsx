@@ -1,173 +1,224 @@
 import { useState } from 'react'
 import PointCloudDialog from './PointCloudDialog'
+import { useSimStore } from '../stores/simStore'
 
 interface MenuBarProps {
-  onNew: () => void
-  onImport: () => void
+  onNew:    () => void
+  onImport: (file: File) => void
 }
 
-export default function MenuBar({ onNew, onImport }: MenuBarProps) {
-  const [openMenu, setOpenMenu] = useState<string | null>(null)
-  const [showPointCloudDialog, setShowPointCloudDialog] = useState(false)
+// ── helpers ──────────────────────────────────────────────────────────────────
 
-  const handleMenuClick = (menu: string) => {
+function downloadJson(filename: string, obj: unknown) {
+  const json = JSON.stringify(obj, null, 2)
+  const blob = new Blob([json], { type: 'application/json' })
+  const url  = URL.createObjectURL(blob)
+  const a    = Object.assign(document.createElement('a'), { href: url, download: filename })
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
+// ─── component ────────────────────────────────────────────────────────────────
+
+export default function MenuBar({ onNew, onImport }: MenuBarProps) {
+  const [openMenu,            setOpenMenu]            = useState<string | null>(null)
+  const [showPcDialog,        setShowPcDialog]        = useState(false)
+
+  const importedCvgName = useSimStore((s) => s.importedCvgName)
+  const pcSettings      = useSimStore((s) => s.pcSettings)
+  const setImportedCvg  = useSimStore((s) => s.setImportedCvg)
+  const setJobState     = useSimStore((s) => s.setJobState)
+
+  // ── menu routing ─────────────────────────────────────────────
+  function handleMenuClick(menu: string) {
     setOpenMenu(openMenu === menu ? null : menu)
   }
 
-  const handleItemClick = (action: string) => {
+  function handleItemClick(action: string) {
     setOpenMenu(null)
     switch (action) {
-      case 'new':
-        onNew()
-        break
-      case 'import-ipc2581':
-        handleImportIPC2581()
-        break
-      case 'export-glb':
-        // TODO: Export GLB
-        console.log('Export GLB')
-        break
-      case 'export-pcrep':
-        // TODO: Export PCPREP
-        console.log('Export PCPREP')
-        break
-      case 'control-settings':
-        setShowPointCloudDialog(true)
-        break
-      case 'generate':
-        // TODO: Generate point cloud
-        console.log('Generate point cloud')
-        break
-      case 'standard-loading':
-        // TODO: Standard loading
-        console.log('Standard loading')
-        break
-      case 'user-defined-loading':
-        // TODO: User-defined loading
-        console.log('User-defined loading')
-        break
+      case 'new':             return onNew()
+      case 'import-ipc2581':  return handleImport()
+      case 'export-glb':      return console.log('Export GLB — TODO')
+      case 'export-pcrep':    return console.log('Export PCPREP — TODO')
+      case 'control-settings':return setShowPcDialog(true)
+      case 'generate':        return handleGenerate()
+      case 'standard-loading':     return console.log('Standard loading — TODO')
+      case 'user-defined-loading': return console.log('User-defined loading — TODO')
     }
   }
 
-  const handleImportIPC2581 = () => {
+  // ── import IPC-2581 (.cvg) ────────────────────────────────────
+  function handleImport() {
     const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = '.cvg'
+    input.type  = 'file'
+    input.accept = '.cvg,.xml'
     input.onchange = (e) => {
       const file = (e.target as HTMLInputElement).files?.[0]
-      if (file) {
-        console.log('Selected file:', file.name)
-        // TODO: Send to gltf_convertor.exe and load GLB
-        onImport()
-      }
+      if (!file) return
+      setImportedCvg(file)
+      setJobState({ status: 'idle', message: `Loaded: ${file.name}` })
+      onImport(file)
     }
     input.click()
   }
 
+  // ── Generate: build rpim_input.json and kick off pipeline ─────
+  function handleGenerate() {
+    if (!importedCvgName) {
+      setJobState({ status: 'error', message: 'No CVG file loaded — use File → Import first.' })
+      return
+    }
+
+    // Write the rpim_input.json to the user's Downloads
+    const baseName = importedCvgName.replace(/\.(cvg|xml)$/i, '')
+    downloadJson(`${baseName}_rpim_input.json`, pcSettings)
+
+    setJobState({
+      status:  'running',
+      message: `Config saved. Run in terminal:\n  rpim_pc.exe "${importedCvgName}" "${baseName}_rpim_input.json" --out "${baseName}"`,
+    })
+  }
+
+  // ─────────────────────────────────────────────────────────────
   return (
     <>
-      <div className="flex items-center bg-[#0f0f1a] border-b border-white/10 px-2 py-1 select-none">
-        {/* File Menu */}
-        <div className="relative">
-          <button
-            onClick={() => handleMenuClick('file')}
-            className="px-3 py-1 text-white/80 hover:text-white hover:bg-white/10 rounded text-sm"
-          >
-            File
-          </button>
-          {openMenu === 'file' && (
-            <div className="absolute top-full left-0 bg-[#1a1a2e] border border-white/20 rounded shadow-lg min-w-48 z-50">
-              <button
-                onClick={() => handleItemClick('new')}
-                className="w-full text-left px-4 py-2 text-white/80 hover:text-white hover:bg-white/10 text-sm"
-              >
-                New
-              </button>
-              <div className="border-t border-white/10">
-                <div className="px-4 py-1 text-white/60 text-xs uppercase tracking-wider">Import</div>
-                <button
-                  onClick={() => handleItemClick('import-ipc2581')}
-                  className="w-full text-left px-4 py-2 text-white/80 hover:text-white hover:bg-white/10 text-sm pl-8"
-                >
-                  IPC-2581
-                </button>
-              </div>
-              <div className="border-t border-white/10">
-                <div className="px-4 py-1 text-white/60 text-xs uppercase tracking-wider">Export</div>
-                <button
-                  onClick={() => handleItemClick('export-glb')}
-                  className="w-full text-left px-4 py-2 text-white/80 hover:text-white hover:bg-white/10 text-sm pl-8"
-                >
-                  GLB
-                </button>
-                <button
-                  onClick={() => handleItemClick('export-pcrep')}
-                  className="w-full text-left px-4 py-2 text-white/80 hover:text-white hover:bg-white/10 text-sm pl-8"
-                >
-                  PCPREP
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+      <div
+        className="flex items-center bg-[#0f0f1a] border-b border-white/10 px-2 py-1 select-none"
+        onClick={() => setOpenMenu(null)}
+      >
+        {/* File */}
+        <MenuItem label="File" id="file" openMenu={openMenu} onToggle={handleMenuClick}>
+          <DropItem onClick={() => handleItemClick('new')}>New</DropItem>
+          <Divider label="Import" />
+          <DropItem indent onClick={() => handleItemClick('import-ipc2581')}>
+            IPC-2581 (.cvg)
+            {importedCvgName && (
+              <span className="ml-2 text-white/30 text-xs truncate max-w-[100px]">
+                {importedCvgName}
+              </span>
+            )}
+          </DropItem>
+          <Divider label="Export" />
+          <DropItem indent onClick={() => handleItemClick('export-glb')}>GLB</DropItem>
+          <DropItem indent onClick={() => handleItemClick('export-pcrep')}>PCPREP</DropItem>
+        </MenuItem>
 
-        {/* Point Clouds Menu */}
-        <div className="relative ml-4">
-          <button
-            onClick={() => handleMenuClick('pointclouds')}
-            className="px-3 py-1 text-white/80 hover:text-white hover:bg-white/10 rounded text-sm"
+        {/* Point Clouds */}
+        <MenuItem label="Point Clouds" id="pointclouds" openMenu={openMenu} onToggle={handleMenuClick}>
+          <DropItem onClick={() => handleItemClick('control-settings')}>
+            Control Settings…
+          </DropItem>
+          <DropItem
+            onClick={() => handleItemClick('generate')}
+            disabled={!importedCvgName}
+            title={importedCvgName ? 'Generate rpim_input.json and run rpim_pc' : 'Import a CVG file first'}
           >
-            Point Clouds
-          </button>
-          {openMenu === 'pointclouds' && (
-            <div className="absolute top-full left-0 bg-[#1a1a2e] border border-white/20 rounded shadow-lg min-w-48 z-50">
-              <button
-                onClick={() => handleItemClick('control-settings')}
-                className="w-full text-left px-4 py-2 text-white/80 hover:text-white hover:bg-white/10 text-sm"
-              >
-                Control settings
-              </button>
-              <button
-                onClick={() => handleItemClick('generate')}
-                className="w-full text-left px-4 py-2 text-white/80 hover:text-white hover:bg-white/10 text-sm"
-              >
-                Generate
-              </button>
-            </div>
-          )}
-        </div>
+            Generate
+          </DropItem>
+        </MenuItem>
 
-        {/* Physics Menu */}
-        <div className="relative ml-4">
-          <button
-            onClick={() => handleMenuClick('physics')}
-            className="px-3 py-1 text-white/80 hover:text-white hover:bg-white/10 rounded text-sm"
-          >
-            Physics
-          </button>
-          {openMenu === 'physics' && (
-            <div className="absolute top-full left-0 bg-[#1a1a2e] border border-white/20 rounded shadow-lg min-w-48 z-50">
-              <div className="px-4 py-1 text-white/60 text-xs uppercase tracking-wider">Solder Fatigue</div>
-              <button
-                onClick={() => handleItemClick('standard-loading')}
-                className="w-full text-left px-4 py-2 text-white/80 hover:text-white hover:bg-white/10 text-sm pl-8"
-              >
-                Standard Loading
-              </button>
-              <button
-                onClick={() => handleItemClick('user-defined-loading')}
-                className="w-full text-left px-4 py-2 text-white/80 hover:text-white hover:bg-white/10 text-sm pl-8"
-              >
-                User-Defined Loading
-              </button>
-            </div>
-          )}
-        </div>
+        {/* Physics */}
+        <MenuItem label="Physics" id="physics" openMenu={openMenu} onToggle={handleMenuClick}>
+          <Divider label="Solder Fatigue" />
+          <DropItem indent onClick={() => handleItemClick('standard-loading')}>
+            Standard Loading
+          </DropItem>
+          <DropItem indent onClick={() => handleItemClick('user-defined-loading')}>
+            User-Defined Loading
+          </DropItem>
+        </MenuItem>
+
+        {/* Status pill */}
+        <StatusPill />
       </div>
 
-      {showPointCloudDialog && (
-        <PointCloudDialog onClose={() => setShowPointCloudDialog(false)} />
-      )}
+      {showPcDialog && <PointCloudDialog onClose={() => setShowPcDialog(false)} />}
     </>
+  )
+}
+
+// ─── sub-components ───────────────────────────────────────────────────────────
+
+function MenuItem({
+  label, id, openMenu, onToggle, children,
+}: {
+  label: string; id: string; openMenu: string | null
+  onToggle: (id: string) => void; children: React.ReactNode
+}) {
+  return (
+    <div className="relative" onClick={(e) => e.stopPropagation()}>
+      <button
+        onClick={() => onToggle(id)}
+        className={`px-3 py-1 rounded text-sm transition-colors ${
+          openMenu === id
+            ? 'text-white bg-white/15'
+            : 'text-white/80 hover:text-white hover:bg-white/10'
+        }`}
+      >
+        {label}
+      </button>
+      {openMenu === id && (
+        <div className="absolute top-full left-0 mt-0.5 bg-[#1a1a2e] border border-white/20 rounded shadow-xl min-w-52 z-50 py-1">
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DropItem({
+  children, onClick, indent = false, disabled = false, title,
+}: {
+  children: React.ReactNode; onClick: () => void
+  indent?: boolean; disabled?: boolean; title?: string
+}) {
+  return (
+    <button
+      onClick={disabled ? undefined : onClick}
+      title={title}
+      className={`w-full text-left py-1.5 text-sm flex items-center gap-1 ${
+        indent ? 'px-8' : 'px-4'
+      } ${
+        disabled
+          ? 'text-white/30 cursor-not-allowed'
+          : 'text-white/80 hover:text-white hover:bg-white/10'
+      }`}
+    >
+      {children}
+    </button>
+  )
+}
+
+function Divider({ label }: { label?: string }) {
+  return label
+    ? <div className="px-4 pt-2 pb-0.5 text-white/40 text-[10px] uppercase tracking-wider">{label}</div>
+    : <div className="border-t border-white/10 my-1" />
+}
+
+function StatusPill() {
+  const { status, message } = useSimStore((s) => s.jobState)
+  if (status === 'idle' && !message) return null
+
+  const colours: Record<string, string> = {
+    idle:    'bg-white/10 text-white/50',
+    running: 'bg-amber-500/20 text-amber-300',
+    done:    'bg-green-500/20 text-green-300',
+    error:   'bg-red-500/20 text-red-300',
+  }
+  const icons: Record<string, string> = {
+    idle: '', running: '⏳', done: '✔', error: '✖',
+  }
+
+  return (
+    <div
+      className={`ml-4 px-3 py-0.5 rounded-full text-xs flex items-center gap-1.5 max-w-xs truncate ${colours[status]}`}
+      title={message}
+    >
+      {icons[status] && <span>{icons[status]}</span>}
+      <span className="truncate">{message.split('\n')[0]}</span>
+    </div>
   )
 }

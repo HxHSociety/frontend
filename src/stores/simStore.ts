@@ -60,6 +60,32 @@ export interface AssemblyNode {
   children: AssemblyNode[]
 }
 
+// ─── Point cloud settings (mirrors rpim_input.json schema) ───────────────────
+
+export interface NodeRes { nx: number; ny: number; nz: number }
+
+export interface PointCloudSettings {
+  default:  NodeRes
+  bodies: {
+    PCB_substrate: NodeRes
+    solder_joints: NodeRes
+  }
+  rpim: {
+    alpha_c:                  number
+    q:                        number
+    support_radius_multiplier: number
+  }
+}
+
+export const DEFAULT_PC_SETTINGS: PointCloudSettings = {
+  default:  { nx: 10, ny: 10, nz: 5 },
+  bodies: {
+    PCB_substrate: { nx: 10, ny: 10, nz: 5 },
+    solder_joints: { nx: 10, ny: 10, nz: 3 },
+  },
+  rpim: { alpha_c: 4.0, q: 1.03, support_radius_multiplier: 2.5 },
+}
+
 // ─── Point cloud types ────────────────────────────────────────────────────────
 
 export type PcColorMode = 'body' | 'delta_T' | 'T_max' | 'T_min' | 'face_tag'
@@ -71,7 +97,26 @@ export type { ThermalNode }
 
 type FatigueColorMode = 'risk' | 'thermal'
 
+// ─── Job status ──────────────────────────────────────────────────────────────
+
+export type JobStatus = 'idle' | 'running' | 'done' | 'error'
+
+export interface JobState {
+  status:  JobStatus
+  message: string
+}
+
 interface SimState {
+  // ── Import ──
+  importedCvgFile: File | null
+  importedCvgName: string | null
+  pcSettings:      PointCloudSettings
+  jobState:        JobState
+
+  setImportedCvg:  (file: File) => void
+  setPcSettings:   (s: PointCloudSettings) => void
+  setJobState:     (j: JobState) => void
+
   // ── Fatigue ──
   fatigueData:   FatigueData | null
   selectedJoint: JointResult | null
@@ -117,6 +162,16 @@ interface SimState {
 }
 
 export const useSimStore = create<SimState>((set) => ({
+  // ── Import defaults ──
+  importedCvgFile: null,
+  importedCvgName: null,
+  pcSettings:      DEFAULT_PC_SETTINGS,
+  jobState:        { status: 'idle', message: '' },
+
+  setImportedCvg: (file) => set({ importedCvgFile: file, importedCvgName: file.name }),
+  setPcSettings:  (s)    => set({ pcSettings: s }),
+  setJobState:    (j)    => set({ jobState: j }),
+
   // ── Fatigue defaults ──
   fatigueData:   null,
   selectedJoint: null,
@@ -167,7 +222,7 @@ export const useSimStore = create<SimState>((set) => ({
   pcNodes:        [],
   pcVisible:      false,
   pcColorMode:    'body',
-  pcPointSize:    2,
+  pcPointSize:    10,
   pcLoading:      false,
   pcError:        null,
   pcThermalRange: null,
