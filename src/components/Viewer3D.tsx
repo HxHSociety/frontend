@@ -46,10 +46,12 @@ function PcbModel() {
     selectedMeshId,
     isolatedMeshNames,
     selectMesh,
+    pcVisible,
   } = useSimStore()
 
-  // Refs: track which materials have been cloned and their original emissive
+  // Refs: track cloned materials, original emissive, and original opacity per mesh
   const originalEmissive = useRef<Map<string, { color: THREE.Color; intensity: number }>>(new Map())
+  const originalOpacity  = useRef<Map<string, { opacity: number; transparent: boolean }>>(new Map())
   const materialCloned   = useRef<Set<string>>(new Set())
 
   // ── Effect 1: DoubleSide pass (runs once per scene load) ─────────────────
@@ -147,10 +149,14 @@ function PcbModel() {
     setAssemblyTree(tree)
   }, [scene, nodes, setAssemblyTree])
 
-  // ── Effect 3: Apply visibility + highlight reactively ────────────────────
+  // ── Effect 3: Apply visibility + highlight + X-ray reactively ───────────
   useEffect(() => {
     const isolating   = isolatedMeshNames.length > 0
     const isolatedSet = new Set(isolatedMeshNames)
+
+    // PCB mesh names — these go semi-transparent when point cloud is active
+    // so nodes inside the board (copper trace positions) show through
+    const isPcbMesh = (name: string) => /^FR4_|^PCB_/.test(name)
 
     Object.entries(nodes).forEach(([name, obj]) => {
       if (!(obj instanceof THREE.Mesh)) return
@@ -165,6 +171,10 @@ function PcbModel() {
           originalEmissive.current.set(name, {
             color:     cloned.emissive.clone(),
             intensity: cloned.emissiveIntensity,
+          })
+          originalOpacity.current.set(name, {
+            opacity:     cloned.opacity,
+            transparent: cloned.transparent,
           })
           materialCloned.current.add(name)
         }
@@ -188,9 +198,23 @@ function PcbModel() {
           mat.emissiveIntensity = orig.intensity
         }
       }
+
+      // X-ray mode: make PCB meshes semi-transparent when point cloud is on
+      // so copper-trace nodes inside the board are visible through the surface
+      if (isPcbMesh(name)) {
+        if (pcVisible) {
+          mat.transparent = true
+          mat.opacity     = 0.18
+        } else {
+          const origOp = originalOpacity.current.get(name)
+          mat.transparent = origOp?.transparent ?? false
+          mat.opacity     = origOp?.opacity     ?? 1.0
+        }
+      }
+
       mat.needsUpdate = true
     })
-  }, [nodes, hiddenMeshes, selectedMeshId, isolatedMeshNames])
+  }, [nodes, hiddenMeshes, selectedMeshId, isolatedMeshNames, pcVisible])
 
   // 3D mesh click → select (two-way sync with tree)
   const handleMeshClick = (e: ThreeEvent<MouseEvent>) => {

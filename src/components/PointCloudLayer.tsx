@@ -135,8 +135,9 @@ export default function PointCloudLayer() {
         size={pcPointSize}
         sizeAttenuation={false}
         depthWrite={false}
+        depthTest={false}   // always render on top — nodes inside PCB geometry are visible
         transparent
-        opacity={0.85}
+        opacity={0.9}
       />
     </points>
   )
