@@ -12,7 +12,7 @@ export default function App() {
     setIsNewProject(true)
   }
 
-  const handleImport = (_file: File) => {
+  const handleImport = (_path: string) => {
     setIsNewProject(false)
   }
 

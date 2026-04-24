@@ -37,7 +37,7 @@ function thermalRamp(value: number, min: number, max: number, out: THREE.Color) 
 }
 
 const FACE_PALETTE: Record<string, THREE.Color> = {
-  V:     new THREE.Color(0x8899aa),   // grey   — interior volume
+  V:     new THREE.Color(0xffffff),   // white  — interior volume
   S_top: new THREE.Color(0x3399ff),   // blue   — top surface
   S_bot: new THREE.Color(0xff7733),   // orange — bottom surface
 }
@@ -48,7 +48,7 @@ function faceColor(tag: string, out: THREE.Color) {
   } else if (tag.startsWith('S_side')) {
     out.setHex(0x44cc88)   // green  — side surfaces
   } else if (tag.startsWith('E_')) {
-    out.setHex(0xbb55ff)   // purple — edge nodes
+    out.setHex(0xffffff)   // white — edge nodes
   } else {
     out.setHex(0xaaaaaa)
   }
@@ -66,7 +66,9 @@ function buildColors(
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]
     switch (mode) {
-      case 'body':     c.setHSL(bodyHue(n.body_name), 0.72, 0.55);       break
+      case 'body':     c.setHSL(bodyHue(n.body_name), 0.72, 0.55); 
+                       if (n.body_name.startsWith('PCB_')) c.setHex(0xffffff); // white for PCB
+                       break
       case 'delta_T':  thermalRamp(n.delta_T_c, rng.min, rng.max, c);    break
       case 'T_max':    thermalRamp(n.T_max_c,   rng.min, rng.max, c);    break
       case 'T_min':    thermalRamp(n.T_min_c,   rng.min, rng.max, c);    break
@@ -113,8 +115,9 @@ export default function PointCloudLayer() {
   // Filter out adiabatic domain-edge nodes (E_*) — they carry no thermal
   // signal and their positions extend beyond the physical board outline,
   // producing stray blue dots in the viewport.
+  // Temporarily disabled to check if PCB nodes have E_ face_tag
   const renderNodes = useMemo<ThermalNode[]>(
-    () => pcNodes.filter((n) => !n.face_tag.startsWith('E_')),
+    () => pcNodes, // Show all thermal nodes
     [pcNodes],
   )
 
@@ -167,7 +170,7 @@ export default function PointCloudLayer() {
         depthWrite={false}
         depthTest={false}
         transparent
-        opacity={0.92}
+        opacity={1.0}
       />
     </points>
   )

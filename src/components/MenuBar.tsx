@@ -1,10 +1,11 @@
 import { useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import PointCloudDialog from './PointCloudDialog'
 import { useSimStore } from '../stores/simStore'
 
 interface MenuBarProps {
   onNew:    () => void
-  onImport: (file: File) => void
+  onImport: (filePath: string) => void
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -51,18 +52,27 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   }
 
   // ── import IPC-2581 (.cvg) ────────────────────────────────────
-  function handleImport() {
-    const input = document.createElement('input')
-    input.type  = 'file'
-    input.accept = '.cvg,.xml'
-    input.onchange = (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0]
-      if (!file) return
-      setImportedCvg(file)
-      setJobState({ status: 'idle', message: `Loaded: ${file.name}` })
-      onImport(file)
+  async function handleImport() {
+    setJobState({ status: 'running', message: 'Opening CVG selector…' })
+
+    const selectedPath = await invoke<string | null>('pick_file')
+    if (!selectedPath) {
+      setJobState({ status: 'idle', message: 'Import cancelled' })
+      return
     }
-    input.click()
+
+    const importedName = selectedPath.replace(/^.*[\\/]/, '')
+    setImportedCvg(selectedPath, importedName)
+    onImport(selectedPath)
+
+    try {
+      setJobState({ status: 'running', message: `Converting ${importedName} → model.glb` })
+      await invoke<string>('run_import', { cvgPath: selectedPath })
+      setJobState({ status: 'done', message: `Imported ${importedName} and wrote model.glb to frontend/public` })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setJobState({ status: 'error', message })
+    }
   }
 
   // ── Generate: build rpim_input.json and kick off pipeline ─────
@@ -108,9 +118,6 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
 
         {/* Point Clouds */}
         <MenuItem label="Point Clouds" id="pointclouds" openMenu={openMenu} onToggle={handleMenuClick}>
-          <DropItem onClick={() => handleItemClick('control-settings')}>
-            Control Settings…
-          </DropItem>
           <DropItem
             onClick={() => handleItemClick('generate')}
             disabled={!importedCvgName}

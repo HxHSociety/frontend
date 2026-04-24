@@ -108,12 +108,12 @@ export interface JobState {
 
 interface SimState {
   // ── Import ──
-  importedCvgFile: File | null
+  importedCvgPath: string | null
   importedCvgName: string | null
   pcSettings:      PointCloudSettings
   jobState:        JobState
 
-  setImportedCvg:  (file: File) => void
+  setImportedCvg:  (path: string, name: string) => void
   setPcSettings:   (s: PointCloudSettings) => void
   setJobState:     (j: JobState) => void
 
@@ -163,12 +163,12 @@ interface SimState {
 
 export const useSimStore = create<SimState>((set) => ({
   // ── Import defaults ──
-  importedCvgFile: null,
+  importedCvgPath: null,
   importedCvgName: null,
   pcSettings:      DEFAULT_PC_SETTINGS,
   jobState:        { status: 'idle', message: '' },
 
-  setImportedCvg: (file) => set({ importedCvgFile: file, importedCvgName: file.name }),
+  setImportedCvg: (path, name) => set({ importedCvgPath: path, importedCvgName: name }),
   setPcSettings:  (s)    => set({ pcSettings: s }),
   setJobState:    (j)    => set({ jobState: j }),
 
