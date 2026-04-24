@@ -110,44 +110,55 @@ export default function PointCloudLayer() {
     }
   }, [thermalRange, pcColorMode, setPcThermalRange])
 
+  // Filter out adiabatic domain-edge nodes (E_*) — they carry no thermal
+  // signal and their positions extend beyond the physical board outline,
+  // producing stray blue dots in the viewport.
+  const renderNodes = useMemo<ThermalNode[]>(
+    () => pcNodes.filter((n) => !n.face_tag.startsWith('E_')),
+    [pcNodes],
+  )
+
   // Build position buffer once (node positions never change)
   const positions = useMemo<Float32Array>(() => {
-    const buf = new Float32Array(pcNodes.length * 3)
-    for (let i = 0; i < pcNodes.length; i++) {
-      const n    = pcNodes[i]
+    const buf = new Float32Array(renderNodes.length * 3)
+    for (let i = 0; i < renderNodes.length; i++) {
+      const n    = renderNodes[i]
       buf[i * 3]   = n.x_mm   // Three.js X
       buf[i * 3+1] = n.y_mm   // Three.js Y
       buf[i * 3+2] = n.z_mm   // Three.js Z
     }
     return buf
-  }, [pcNodes])
+  }, [renderNodes])
 
   // Upload positions when nodes change
   useEffect(() => {
     const geo = geoRef.current
-    if (!geo || pcNodes.length === 0) return
+    if (!geo || renderNodes.length === 0) return
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geo.computeBoundingSphere()
-  }, [pcNodes, positions])
+  }, [renderNodes, positions])
 
   // Recompute and upload colours when mode, range, or nodes change
   useEffect(() => {
     const geo = geoRef.current
-    if (!geo || pcNodes.length === 0) return
-    const colors = buildColors(pcNodes, pcColorMode, thermalRange)
+    if (!geo || renderNodes.length === 0) return
+    const colors = buildColors(renderNodes, pcColorMode, thermalRange)
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     geo.attributes.color.needsUpdate = true
-  }, [pcNodes, pcColorMode, thermalRange])
+  }, [renderNodes, pcColorMode, thermalRange])
 
   // Visibility toggle
   useEffect(() => {
     if (pointsRef.current) pointsRef.current.visible = pcVisible
   }, [pcVisible])
 
-  if (pcNodes.length === 0) return null
+  if (renderNodes.length === 0) return null
 
   return (
-    <points ref={pointsRef} visible={pcVisible}>
+    // renderOrder={999} ensures points always composite on top of all scene
+    // geometry (including the semi-transparent PCB X-ray mesh) regardless of
+    // Three.js transparent-object sort order.
+    <points ref={pointsRef} visible={pcVisible} renderOrder={999}>
       <bufferGeometry ref={geoRef} />
       <pointsMaterial
         vertexColors
@@ -156,7 +167,7 @@ export default function PointCloudLayer() {
         depthWrite={false}
         depthTest={false}
         transparent
-        opacity={0.9}
+        opacity={0.92}
       />
     </points>
   )

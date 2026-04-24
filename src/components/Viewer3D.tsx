@@ -229,12 +229,16 @@ function PcbModel() {
         }
       }
 
-      // X-ray mode: make PCB meshes semi-transparent when point cloud is on
-      // so copper-trace nodes inside the board are visible through the surface
+      // X-ray mode: make PCB meshes nearly invisible when point cloud is on.
+      // The thermal nodes sit at z = 0 (top surface) down to −total_thickness
+      // and need to be clearly visible against the dark background.
+      // renderOrder=999 on the PointCloud ensures it composites on top even of
+      // this semi-transparent mesh, so 0.05 opacity is enough to hint at
+      // the board outline without obscuring the thermal data.
       if (isPcbMesh(name)) {
         if (pcVisible) {
           mat.transparent = true
-          mat.opacity     = 0.18
+          mat.opacity     = 0.05
         } else {
           const origOp = originalOpacity.current.get(name)
           mat.transparent = origOp?.transparent ?? false
