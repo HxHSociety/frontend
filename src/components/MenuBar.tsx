@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import PointCloudDialog from './PointCloudDialog'
 import { useSimStore } from '../stores/simStore'
 import type { RpimConfig } from '../data/materialLibrary'
@@ -40,27 +39,25 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   }
 
   // ── import IPC-2581 (.cvg) via native file picker ─────────────
-  // Uses the event-based pick_file_emit Rust command:
-  //   1. invoke('pick_file_emit') returns immediately
-  //   2. Rust fires a "file-picked" event with the chosen path (or null)
-  //   3. We listen() for that event to get the result
-  // This avoids both the spawn_blocking deadlock AND the @tauri-apps/plugin-dialog
-  // __TAURI_INTERNALS__ path mismatch error on WebView2.
+  // Resolve the best available Tauri invoke at call time (not import time) so
+  // the check survives any WebView2 script-injection timing edge cases.
+  function getTauriInvoke(): (cmd: string, args?: Record<string, unknown>) => Promise<unknown> {
+    const g = window as any
+    // window.__TAURI_INTERNALS__ — standard Tauri v2 IPC bridge (always present)
+    if (g.__TAURI_INTERNALS__?.invoke) return g.__TAURI_INTERNALS__.invoke.bind(g.__TAURI_INTERNALS__)
+    // window.__TAURI__.core.invoke — set by withGlobalTauri: true in tauri.conf.json
+    if (g.__TAURI__?.core?.invoke)    return g.__TAURI__.core.invoke.bind(g.__TAURI__.core)
+    // Imported @tauri-apps/api/core — works when __TAURI_INTERNALS__ is populated
+    return invoke as (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+  }
+
   async function handleImport() {
     try {
       setJobState({ status: 'running', message: 'Opening file picker…' })
 
-      // Wire up the listener BEFORE invoking so we never miss the event
-      let resolveFilePick!: (path: string | null) => void
-      const filePickPromise = new Promise<string | null>(r => { resolveFilePick = r })
-      const unlisten = await listen<string | null>('file-picked', (event) => {
-        unlisten()
-        resolveFilePick(event.payload)
-      })
+      const tauriInvoke = getTauriInvoke()
 
-      await invoke('pick_file_emit')
-      const selectedPath = await filePickPromise
-
+      const selectedPath = await tauriInvoke('pick_file') as string | null
       if (!selectedPath) {
         setJobState({ status: 'idle', message: '' })
         return
@@ -71,9 +68,10 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
       onImport(selectedPath)
 
       setJobState({ status: 'running', message: `Converting ${name} → model.glb…` })
-      await invoke<string>('run_import', { cvgPath: selectedPath })
+      await tauriInvoke('run_import', { cvgPath: selectedPath })
       setJobState({ status: 'done', message: `Imported: ${name}` })
     } catch (err) {
+      console.error('Import error:', err)
       setJobState({ status: 'error', message: String(err) })
     }
   }
