@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import Toolbar    from './components/Toolbar'
 import LeftPanel  from './components/LeftPanel'
 import Viewer3D   from './components/Viewer3D'
@@ -6,14 +7,15 @@ import ResultsPanel from './components/ResultsPanel'
 import MenuBar    from './components/MenuBar'
 
 export default function App() {
-  // Start on the "new project" screen; switch to the main layout only if
-  // model.glb already exists from a previous session (HEAD is instant/local).
+  // Start on the "new project" screen.  On mount ask the Rust backend
+  // whether model.glb already exists (filesystem check — more reliable
+  // than fetch() inside Tauri's WebView2 custom-asset protocol).
   const [isNewProject, setIsNewProject] = useState(true)
 
   useEffect(() => {
-    fetch('/model.glb', { method: 'HEAD' })
-      .then(r => { if (r.ok) setIsNewProject(false) })
-      .catch(() => { /* no model — stay on new-project screen */ })
+    invoke<boolean>('check_model_exists')
+      .then(exists => { if (exists) setIsNewProject(false) })
+      .catch(() => { /* Tauri not ready or file absent — stay on welcome screen */ })
   }, [])
 
   const handleNew    = () => setIsNewProject(true)
