@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Toolbar    from './components/Toolbar'
 import LeftPanel  from './components/LeftPanel'
 import Viewer3D   from './components/Viewer3D'
@@ -6,22 +6,34 @@ import ResultsPanel from './components/ResultsPanel'
 import MenuBar    from './components/MenuBar'
 
 export default function App() {
-  const [isNewProject, setIsNewProject] = useState(false)
+  // Start on the "new project" screen; switch to the main layout only if
+  // model.glb already exists from a previous session (HEAD is instant/local).
+  const [isNewProject, setIsNewProject] = useState(true)
 
-  const handleNew = () => {
-    setIsNewProject(true)
-  }
+  useEffect(() => {
+    fetch('/model.glb', { method: 'HEAD' })
+      .then(r => { if (r.ok) setIsNewProject(false) })
+      .catch(() => { /* no model — stay on new-project screen */ })
+  }, [])
 
-  const handleImport = (_path: string) => {
-    setIsNewProject(false)
-  }
+  const handleNew    = () => setIsNewProject(true)
+  const handleImport = (_path: string) => setIsNewProject(false)
 
   if (isNewProject) {
     return (
       <div className="flex flex-col w-screen h-screen bg-[#0d0d1a] overflow-hidden">
         <MenuBar onNew={handleNew} onImport={handleImport} />
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-white/40 text-xl">New Project — Import a CVG file to begin</div>
+        <div className="flex-1 flex items-center justify-center flex-col gap-4">
+          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.5" strokeLinecap="round" className="text-white/20">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <p className="text-white/40 text-lg font-medium">No project open</p>
+          <p className="text-white/25 text-sm">
+            Use <span className="text-white/45 font-medium">File → Import IPC-2581</span> to open a board file
+          </p>
         </div>
       </div>
     )
