@@ -176,8 +176,18 @@ function MaterialDetail({
     }
   }, [pcprepPath])
 
-  const isConductor = mat.category === 'conductor'
   const isSolder    = mat.category === 'solder'
+  // FR4 (id 1) is the PCB base material — it owns the trace map because
+  // PCB bodies are assigned material_id 1 in both default and rpim_pc configs.
+  const isPcbMat    = mat.id === 1
+
+  // Auto-load the trace map whenever pcprepPath becomes available for FR4
+  useEffect(() => {
+    if (isPcbMat && pcprepPath && traceNodes.length === 0 && !traceLoading) {
+      void loadTraceMap()
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPcbMat, pcprepPath])
 
   return (
     <div className="flex-1 overflow-y-auto text-xs">
@@ -197,17 +207,24 @@ function MaterialDetail({
       {/* Bodies assigned to this material */}
       <Section title={`Bodies (${bodies.length})`}>
         {bodies.length === 0 ? (
-          <p className="text-white/30 text-[10px] py-1">No bodies assigned — generate a point cloud first.</p>
+          <p className="text-white/30 text-[10px] py-1">No bodies assigned.</p>
         ) : (
           <div className="flex flex-col gap-0.5">
             {bodies.map((b) => (
               <div key={b.name} className="flex items-center justify-between py-0.5">
                 <span className="text-white/70 truncate max-w-[120px]" title={b.name}>{b.name}</span>
-                <span className="text-white/30 text-[9px] tabular-nums shrink-0">
-                  {b.total_nodes.toLocaleString()} nodes
-                </span>
+                {b.total_nodes > 0 && (
+                  <span className="text-white/30 text-[9px] tabular-nums shrink-0">
+                    {b.total_nodes.toLocaleString()} nodes
+                  </span>
+                )}
               </div>
             ))}
+            {bodies.every((b) => b.total_nodes === 0) && (
+              <p className="text-white/25 text-[9px] mt-0.5">
+                Node counts shown after point cloud generation.
+              </p>
+            )}
           </div>
         )}
       </Section>
@@ -274,49 +291,49 @@ function MaterialDetail({
         </Section>
       )}
 
-      {/* Copper trace map */}
-      {isConductor && (
-        <Section title="Trace Map">
-          {!showTrace ? (
+      {/* PCB trace map — shown on FR4 (material_id 1) because PCB bodies are
+          assigned FR4 as their base material.  Each node has a metal_fraction
+          (0 = pure FR4 substrate, 1 = pure copper trace) read from the .pcprep
+          file written by rpim_pc. */}
+      {isPcbMat && (
+        <Section title="PCB Trace Map  (Cu / FR4 distribution)">
+          {!pcprepPath ? (
+            <p className="text-white/25 text-[9px] py-1 leading-relaxed">
+              Run <span className="text-white/45">Point Clouds → Generate…</span> to
+              plot the copper / FR4 fraction at every PCB node.
+            </p>
+          ) : traceLoading ? (
+            <div className="flex items-center gap-1.5 py-1 text-white/40 text-[9px]">
+              <MapIcon />
+              Loading trace map…
+            </div>
+          ) : traceError ? (
             <div className="py-1">
+              <p className="text-red-400/70 text-[9px]">{traceError}</p>
               <button
                 onClick={() => void loadTraceMap()}
-                disabled={!pcprepPath || traceLoading}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[10px] font-medium border transition-colors ${
-                  pcprepPath
-                    ? 'bg-orange-500/15 border-orange-500/30 text-orange-300 hover:bg-orange-500/25'
-                    : 'bg-white/5 border-white/10 text-white/25 cursor-not-allowed'
-                }`}
-                title={pcprepPath ? 'Render copper fraction from .pcprep' : 'Generate a point cloud first'}
+                className="mt-1 text-white/40 hover:text-white/70 text-[9px] transition-colors"
               >
-                <MapIcon />
-                {traceLoading ? 'Loading…' : 'Plot Trace Map'}
+                ↺ Retry
               </button>
-              {traceError && (
-                <p className="text-red-400/70 text-[9px] mt-1">{traceError}</p>
-              )}
-              {!pcprepPath && (
-                <p className="text-white/25 text-[9px] mt-1">
-                  Generate a point cloud (Point Clouds → Generate…) to enable trace mapping.
-                </p>
-              )}
             </div>
-          ) : (
+          ) : traceNodes.length > 0 ? (
             <div className="py-1">
-              <div className="flex justify-between items-center mb-1">
+              <div className="flex justify-between items-center mb-1.5">
                 <span className="text-white/40 text-[9px]">
-                  {traceNodes.length.toLocaleString()} PCB nodes
+                  {traceNodes.length.toLocaleString()} nodes
                 </span>
                 <button
-                  onClick={() => setShowTrace(false)}
+                  onClick={() => void loadTraceMap()}
                   className="text-white/30 hover:text-white/60 text-[9px] transition-colors"
+                  title="Reload trace map"
                 >
-                  ✕ Close
+                  ↺ Reload
                 </button>
               </div>
               <TraceMapCanvas nodes={traceNodes} />
             </div>
-          )}
+          ) : null}
         </Section>
       )}
     </div>

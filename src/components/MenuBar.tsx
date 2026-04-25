@@ -67,6 +67,11 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
       setImportedCvg(selectedPath, name)
       onImport(selectedPath)
 
+      // Clear previous material state so Viewer3D regenerates default
+      // assignments from the new model's mesh names after load.
+      setRpimConfig(null)
+      setPcprepPath(null)
+
       setJobState({ status: 'running', message: `Converting ${name} → model.glb…` })
       await tauriInvoke('run_import', { cvgPath: selectedPath })
       setJobState({ status: 'done', message: `Imported: ${name}` })

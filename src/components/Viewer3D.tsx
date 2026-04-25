@@ -11,6 +11,7 @@ import {
   type JointResult,
   type FatigueData,
 } from '../stores/simStore'
+import type { RpimBodyEntry, RpimConfig } from '../data/materialLibrary'
 import { parseThermalCsv } from '../utils/parseThermalCsv'
 import PointCloudLayer from './PointCloudLayer'
 
@@ -43,6 +44,7 @@ function PcbModel() {
 
   const {
     setAssemblyTree,
+    setRpimConfig,
     hiddenMeshes,
     selectedMeshId,
     isolatedMeshNames,
@@ -148,6 +150,33 @@ function PcbModel() {
     }
     setAssemblyTree(tree)
 
+    // ── Default material assignments from mesh-name prefixes ─────────────────
+    // Populates the Material Browser immediately after import without needing
+    // to generate a point cloud.  rpim_pc overwrites this with actual node
+    // counts once "Generate Point Cloud" has run.
+    if (!useSimStore.getState().rpimConfig) {
+      const stub = (name: string, material_id: number, material: string): RpimBodyEntry => ({
+        name, material_id, material,
+        nx: 0, ny: 0, nz: 0,
+        z_bot_mm: 0, z_top_mm: 0,
+        node_id_start: 0, node_id_end: 0,
+        total_nodes: 0,
+        face_tags: [],
+      })
+      const bodies: RpimBodyEntry[] = allMeshes.map((m) => {
+        if (/^FR4_|^PCB_/.test(m.name))      return stub(m.name, 1, 'FR4')
+        if (m.name.startsWith('Solder_'))    return stub(m.name, 4, 'SAC305')
+        if (m.name.startsWith('Component_')) return stub(m.name, 5, 'EpoxyMoldCompound')
+        return stub(m.name, 1, 'FR4')
+      })
+      const defaultCfg: RpimConfig = {
+        total_nodes: 0, alpha_c: 4.0, q: 1.03,
+        support_radius_multiplier: 2.5, rbf_type: 'MQ',
+        bodies,
+      }
+      setRpimConfig(defaultCfg)
+    }
+
     // ── Auto-fit camera to board bounding box (first load only) ─────────────
     if (!didFit.current && allMeshes.length > 0) {
       const bbox = new THREE.Box3()
@@ -177,7 +206,7 @@ function PcbModel() {
         didFit.current = true
       }
     }
-  }, [scene, nodes, setAssemblyTree, camera, controls])
+  }, [scene, nodes, setAssemblyTree, setRpimConfig, camera, controls])
 
   // ── Effect 3: Apply visibility + highlight + X-ray reactively ───────────
   useEffect(() => {
