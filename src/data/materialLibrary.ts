@@ -106,10 +106,13 @@ export const MATERIAL_LIBRARY: MaterialProps[] = [
     anand_shat_mpa: 74.0,
     anand_n:        0.007,
     anand_a:        1.28,
-    darveaux_k1:    3.22e-7,
-    darveaux_k2:    0.847,
-    darveaux_k3:    2.18e-9,
-    darveaux_k4:    0.956,
+    // IPC-9701A / Darveaux (2002) — calibrated for ΔW in MPa (0.01–2.0 MPa range)
+    // N0 = K1 × ΔW^K2  (K2 < 0 → higher ΔW = fewer initiation cycles)
+    // da/dN = K3 × ΔW^K4  [mm/cycle]
+    darveaux_k1:    22.18,
+    darveaux_k2:    -1.26,
+    darveaux_k3:    0.2169,
+    darveaux_k4:    1.26,
   },
   {
     id: 5, name: 'EpoxyMoldCompound', category: 'component',

@@ -81,9 +81,13 @@ const PC_MODE_TIPS: Record<PcColorMode, string> = {
     'Face — surface classification of each solver node: ' +
     'Grey=Volume interior, Blue=Top surface, Orange=Bottom surface, ' +
     'Green=Side wall, Purple=Edge node.',
+  metal_fraction:
+    'Metal — copper (red) vs FR4 dielectric (blue) distribution at each PCB point-cloud node. ' +
+    'metal_fraction=1 → pure copper trace, metal_fraction=0 → pure FR4 substrate. ' +
+    'Available after point cloud generation (rpim_pc).',
 }
 
-const PC_MODES: PcColorMode[] = ['body', 'delta_T', 'T_max', 'T_min', 'face_tag']
+const BASE_PC_MODES: PcColorMode[] = ['body', 'delta_T', 'T_max', 'T_min', 'face_tag']
 
 export default function Toolbar() {
   const {
@@ -91,12 +95,18 @@ export default function Toolbar() {
     pcVisible, setPcVisible,
     pcColorMode, setPcColorMode,
     pcPointSize, setPcPointSize,
-    pcNodes, pcLoading, pcError,
+    pcNodes, traceNodes, pcLoading, pcError,
     pcThermalRange,
     selectionMode, setSelectionMode,
   } = useSimStore()
 
   const summary = fatigueData?.summary
+  const isMetalMode       = pcColorMode === 'metal_fraction'
+  const activeNodeCount   = isMetalMode ? traceNodes.length : pcNodes.length
+  // Show metal_fraction mode button only when trace nodes are loaded
+  const pcModes: PcColorMode[] = traceNodes.length > 0
+    ? [...BASE_PC_MODES, 'metal_fraction']
+    : BASE_PC_MODES
 
   // Solder-joint ΔT range (for legend + uniformity warning)
   const solderDeltaTRange = (() => {
@@ -149,20 +159,22 @@ export default function Toolbar() {
         {/* Toggle button */}
         <button
           onClick={() => setPcVisible(!pcVisible)}
-          disabled={pcNodes.length === 0 && !pcLoading}
+          disabled={activeNodeCount === 0 && !pcLoading}
           title={
             pcError
               ? `Error: ${pcError}`
-              : pcNodes.length === 0
-              ? 'Copy thermal_summary.csv to frontend/public/ to enable'
+              : activeNodeCount === 0
+              ? isMetalMode
+                ? 'Load a .pcprep file via Point Clouds → Generate to enable metal mapping'
+                : 'Copy thermal_summary.csv to frontend/public/ to enable'
               : pcVisible
               ? 'Hide point cloud'
-              : `Show ${pcNodes.length.toLocaleString()} mesh nodes`
+              : `Show ${activeNodeCount.toLocaleString()} ${isMetalMode ? 'trace' : 'mesh'} nodes`
           }
           className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all
             ${pcVisible
               ? 'bg-violet-600/30 border-violet-500/50 text-violet-300'
-              : pcNodes.length > 0
+              : activeNodeCount > 0
               ? 'bg-white/5 border-white/10 text-white/60 hover:text-white/90 hover:bg-white/8'
               : 'bg-white/[0.03] border-white/5 text-white/25 cursor-not-allowed'
             }`}
@@ -181,15 +193,15 @@ export default function Toolbar() {
           </svg>
           {pcLoading
             ? 'Loading…'
-            : pcNodes.length > 0
-            ? `Points ${pcNodes.length >= 1000 ? `${(pcNodes.length / 1000).toFixed(0)}k` : pcNodes.length}`
-            : 'No CSV'}
+            : activeNodeCount > 0
+            ? `Points ${activeNodeCount >= 1000 ? `${(activeNodeCount / 1000).toFixed(0)}k` : activeNodeCount}`
+            : isMetalMode ? 'No pcprep' : 'No CSV'}
         </button>
 
-        {/* Color mode selector — only when visible */}
-        {pcVisible && pcNodes.length > 0 && (
+        {/* Color mode selector — only when visible and at least one node set is loaded */}
+        {pcVisible && (pcNodes.length > 0 || traceNodes.length > 0) && (
           <div className="flex items-center gap-0.5 bg-white/5 rounded-lg p-0.5">
-            {PC_MODES.map((mode) => (
+            {pcModes.map((mode) => (
               <button
                 key={mode}
                 onClick={() => setPcColorMode(mode)}
@@ -207,7 +219,7 @@ export default function Toolbar() {
         )}
 
         {/* Point size control — only when visible */}
-        {pcVisible && pcNodes.length > 0 && (
+        {pcVisible && (pcNodes.length > 0 || traceNodes.length > 0) && (
           <div className="flex items-center gap-1.5">
             <span className="text-white/35 text-[10px]">pt</span>
             <input
@@ -224,8 +236,24 @@ export default function Toolbar() {
           </div>
         )}
 
+        {/* Metal mapping legend — blue (FR4) → red (Cu) */}
+        {pcVisible && isMetalMode && traceNodes.length > 0 && (
+          <>
+            <div className="w-px h-4 bg-white/10" />
+            <div className="flex items-center gap-1.5">
+              <span className="text-white/35 text-[9px]">FR4</span>
+              <div
+                className="h-2.5 w-20 rounded-sm shrink-0"
+                style={{ background: 'linear-gradient(to right, #0000ff, #ff0000)' }}
+                title="Blue = FR4 dielectric (metal_fraction=0) → Red = copper conductor (metal_fraction=1)"
+              />
+              <span className="text-white/35 text-[9px]">Cu</span>
+            </div>
+          </>
+        )}
+
         {/* Thermal legend — only when a thermal mode is active and range is computed */}
-        {pcVisible && pcThermalRange && (
+        {pcVisible && !isMetalMode && pcThermalRange && (
           <>
             <div className="w-px h-4 bg-white/10" />
             <ThermalLegend

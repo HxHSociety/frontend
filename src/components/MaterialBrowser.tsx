@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { useSimStore } from '../stores/simStore'
+import { useSimStore, type TraceNode } from '../stores/simStore'
 import {
   MATERIAL_LIBRARY,
   MAT_CATEGORY_BG,
@@ -75,8 +75,6 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 // ─── Trace map canvas ─────────────────────────────────────────────────────────
 
-interface TraceNode { x: number; y: number; z: number; metal_fraction: number }
-
 function TraceMapCanvas({ nodes }: { nodes: TraceNode[] }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -144,12 +142,23 @@ function MetalMappingPanel({ name, pcprepPath }: { name: string; pcprepPath: str
   const [loading, setLoading] = useState(false)
   const [error,   setError]   = useState<string | null>(null)
 
+  const setTraceNodes  = useSimStore((s) => s.setTraceNodes)
+  const setPcColorMode = useSimStore((s) => s.setPcColorMode)
+  const setPcVisible   = useSimStore((s) => s.setPcVisible)
+  const pcColorMode    = useSimStore((s) => s.pcColorMode)
+  const pcVisible      = useSimStore((s) => s.pcVisible)
+
+  const isPlottedIn3D  = pcColorMode === 'metal_fraction' && pcVisible
+
   const load = useCallback(async () => {
     setLoading(true); setError(null)
-    try   { setNodes(await invoke<TraceNode[]>('read_trace_map', { pcprepPath })) }
-    catch (e) { setError(String(e)) }
+    try {
+      const loaded = await invoke<TraceNode[]>('read_trace_map', { pcprepPath })
+      setNodes(loaded)
+      setTraceNodes(loaded)       // push into store so PointCloudLayer can access
+    } catch (e) { setError(String(e)) }
     finally   { setLoading(false) }
-  }, [pcprepPath])
+  }, [pcprepPath, setTraceNodes])
 
   // Auto-load on mount and whenever the pcprep file changes
   useEffect(() => { void load() }, [load])
@@ -197,6 +206,35 @@ function MetalMappingPanel({ name, pcprepPath }: { name: string; pcprepPath: str
               Orange = copper trace &nbsp;·&nbsp; Blue = FR4 substrate<br />
               Colour = metal_fraction at each rpim_pc node
             </p>
+            {/* Plot in 3D button */}
+            <button
+              onClick={() => {
+                setPcColorMode('metal_fraction')
+                setPcVisible(true)
+              }}
+              className={`mt-3 w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-[10px] font-medium border transition-all ${
+                isPlottedIn3D
+                  ? 'bg-violet-600/30 border-violet-500/50 text-violet-300'
+                  : 'bg-white/5 border-white/15 text-white/60 hover:bg-white/10 hover:text-white/90'
+              }`}
+              title={isPlottedIn3D
+                ? 'Metal mapping is currently shown in the 3D viewport'
+                : 'Overlay metal mapping colours on the PCB point cloud in the 3D viewport'}
+            >
+              {/* 3D scatter icon */}
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                <circle cx="4"  cy="4"  r="2.2"/>
+                <circle cx="12" cy="3"  r="2.2"/>
+                <circle cx="20" cy="5"  r="2.2"/>
+                <circle cx="2"  cy="12" r="2.2"/>
+                <circle cx="10" cy="11" r="2.2"/>
+                <circle cx="18" cy="12" r="2.2"/>
+                <circle cx="6"  cy="20" r="2.2"/>
+                <circle cx="14" cy="19" r="2.2"/>
+                <circle cx="21" cy="20" r="2.2"/>
+              </svg>
+              {isPlottedIn3D ? '✔ Shown in 3D' : 'Plot in 3D'}
+            </button>
           </>
         )}
       </div>

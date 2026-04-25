@@ -115,7 +115,16 @@ export type SelectionMode = 'body' | 'face' | 'edge' | 'vertex' | null
 
 // ─── Point cloud types ────────────────────────────────────────────────────────
 
-export type PcColorMode = 'body' | 'delta_T' | 'T_max' | 'T_min' | 'face_tag'
+export type PcColorMode = 'body' | 'delta_T' | 'T_max' | 'T_min' | 'face_tag' | 'metal_fraction'
+
+/** One PCB point-cloud node from the *PCB_POINT_CLOUD section of a .pcprep file.
+ *  metal_fraction: 0 = pure FR4 dielectric, 1 = pure copper conductor. */
+export interface TraceNode {
+  x:              number
+  y:              number
+  z:              number
+  metal_fraction: number
+}
 
 // Re-export so consumers don't need to import from two places
 export type { ThermalNode }
@@ -192,6 +201,7 @@ interface SimState {
 
   // ── Point cloud ──
   pcNodes:        ThermalNode[]
+  traceNodes:     TraceNode[]        // PCB metal-fraction nodes from .pcprep
   pcVisible:      boolean
   pcColorMode:    PcColorMode
   pcPointSize:    number
@@ -200,6 +210,7 @@ interface SimState {
   pcThermalRange: { min: number; max: number; note: string } | null
 
   setPcNodes:         (nodes: ThermalNode[]) => void
+  setTraceNodes:      (nodes: TraceNode[]) => void
   setPcVisible:       (v: boolean) => void
   setPcColorMode:     (mode: PcColorMode) => void
   setPcPointSize:     (size: number) => void
@@ -288,6 +299,7 @@ export const useSimStore = create<SimState>((set) => ({
 
   // ── Point cloud defaults ──
   pcNodes:        [],
+  traceNodes:     [],
   pcVisible:      false,
   pcColorMode:    'body',
   pcPointSize:    10,
@@ -296,6 +308,7 @@ export const useSimStore = create<SimState>((set) => ({
   pcThermalRange: null,
 
   setPcNodes:        (nodes) => set({ pcNodes: nodes, pcLoading: false, pcError: null }),
+  setTraceNodes:     (nodes) => set({ traceNodes: nodes }),
   setPcVisible:      (v)     => set({ pcVisible: v }),
   setPcColorMode:    (mode)  => set({ pcColorMode: mode }),
   setPcPointSize:    (size)  => set({ pcPointSize: size }),

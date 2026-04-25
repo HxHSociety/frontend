@@ -26,7 +26,7 @@ import { useRef, useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { useSimStore } from '../stores/simStore'
 import { smartNodeRange, bodyHue } from '../utils/parseThermalCsv'
-import type { ThermalNode, PcColorMode } from '../stores/simStore'
+import type { ThermalNode, TraceNode, PcColorMode } from '../stores/simStore'
 
 // ─── Colour helpers ───────────────────────────────────────────────────────────
 
@@ -54,7 +54,7 @@ function faceColor(tag: string, out: THREE.Color) {
   }
 }
 
-/** Build a Float32Array of RGB colours for the given mode. */
+/** Build a Float32Array of RGB colours for the given thermal mode. */
 function buildColors(
   nodes:  ThermalNode[],
   mode:   PcColorMode,
@@ -66,13 +66,14 @@ function buildColors(
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]
     switch (mode) {
-      case 'body':     c.setHSL(bodyHue(n.body_name), 0.72, 0.55); 
-                       if (n.body_name.startsWith('PCB_')) c.setHex(0xffffff); // white for PCB
+      case 'body':     c.setHSL(bodyHue(n.body_name), 0.72, 0.55);
+                       if (n.body_name.startsWith('PCB_')) c.setHex(0xffffff);
                        break
       case 'delta_T':  thermalRamp(n.delta_T_c, rng.min, rng.max, c);    break
       case 'T_max':    thermalRamp(n.T_max_c,   rng.min, rng.max, c);    break
       case 'T_min':    thermalRamp(n.T_min_c,   rng.min, rng.max, c);    break
       case 'face_tag': faceColor(n.face_tag, c);                          break
+      default:         c.setHex(0xaaaaaa);                                break
     }
     colors[i * 3]     = c.r
     colors[i * 3 + 1] = c.g
@@ -81,86 +82,105 @@ function buildColors(
   return colors
 }
 
+/** Build metal-fraction colours: blue (FR4, mf=0) → red (copper, mf=1). */
+function buildMetalColors(nodes: TraceNode[]): Float32Array {
+  const colors = new Float32Array(nodes.length * 3)
+  for (let i = 0; i < nodes.length; i++) {
+    const mf = Math.max(0, Math.min(1, nodes[i].metal_fraction))
+    colors[i * 3]     = mf        // R: 0 → 1
+    colors[i * 3 + 1] = 0         // G: always 0
+    colors[i * 3 + 2] = 1 - mf   // B: 1 → 0
+  }
+  return colors
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function PointCloudLayer() {
   const {
-    pcNodes, pcVisible, pcColorMode, pcPointSize,
+    pcNodes, traceNodes, pcVisible, pcColorMode, pcPointSize,
     setPcThermalRange,
   } = useSimStore()
 
   const geoRef    = useRef<THREE.BufferGeometry>(null)
   const pointsRef = useRef<THREE.Points>(null)
 
-  // Compute smart range for the active thermal mode (excludes Dirichlet BC nodes)
+  const isMetalMode = pcColorMode === 'metal_fraction'
+
+  // ── Thermal range (only used for non-metal thermal modes) ────────────────
   const thermalRange = useMemo(() => {
-    if (pcNodes.length === 0 || pcColorMode === 'body' || pcColorMode === 'face_tag') {
+    if (isMetalMode || pcNodes.length === 0 ||
+        pcColorMode === 'body' || pcColorMode === 'face_tag') {
       return { min: 0, max: 1, note: '' }
     }
     const field =
       pcColorMode === 'delta_T' ? 'delta_T_c' :
       pcColorMode === 'T_max'   ? 'T_max_c'   : 'T_min_c'
     return smartNodeRange(pcNodes, field)
-  }, [pcNodes, pcColorMode])
+  }, [pcNodes, pcColorMode, isMetalMode])
 
-  // Publish active range to store so Toolbar legend can read it
+  // Publish range to Toolbar legend
   useEffect(() => {
-    if (pcColorMode !== 'body' && pcColorMode !== 'face_tag') {
+    if (!isMetalMode && pcColorMode !== 'body' && pcColorMode !== 'face_tag') {
       setPcThermalRange(thermalRange)
     } else {
       setPcThermalRange(null)
     }
-  }, [thermalRange, pcColorMode, setPcThermalRange])
+  }, [thermalRange, pcColorMode, isMetalMode, setPcThermalRange])
 
-  // Filter out adiabatic domain-edge nodes (E_*) — they carry no thermal
-  // signal and their positions extend beyond the physical board outline,
-  // producing stray blue dots in the viewport.
-  // Temporarily disabled to check if PCB nodes have E_ face_tag
-  const renderNodes = useMemo<ThermalNode[]>(
-    () => pcNodes, // Show all thermal nodes
-    [pcNodes],
-  )
+  // ── Active node set and positions ────────────────────────────────────────
+  const renderNodes = useMemo<ThermalNode[]>(() => pcNodes, [pcNodes])
 
-  // Build position buffer once (node positions never change)
   const positions = useMemo<Float32Array>(() => {
+    if (isMetalMode) {
+      // Use trace-node XYZ (in mm, same coordinate space as the GLB)
+      const buf = new Float32Array(traceNodes.length * 3)
+      for (let i = 0; i < traceNodes.length; i++) {
+        buf[i * 3]   = traceNodes[i].x
+        buf[i * 3+1] = traceNodes[i].y
+        buf[i * 3+2] = traceNodes[i].z
+      }
+      return buf
+    }
     const buf = new Float32Array(renderNodes.length * 3)
     for (let i = 0; i < renderNodes.length; i++) {
-      const n    = renderNodes[i]
-      buf[i * 3]   = n.x_mm   // Three.js X
-      buf[i * 3+1] = n.y_mm   // Three.js Y
-      buf[i * 3+2] = n.z_mm   // Three.js Z
+      buf[i * 3]   = renderNodes[i].x_mm
+      buf[i * 3+1] = renderNodes[i].y_mm
+      buf[i * 3+2] = renderNodes[i].z_mm
     }
     return buf
-  }, [renderNodes])
+  }, [isMetalMode, traceNodes, renderNodes])
 
-  // Upload positions when nodes change
+  // Upload positions
   useEffect(() => {
     const geo = geoRef.current
-    if (!geo || renderNodes.length === 0) return
+    const count = isMetalMode ? traceNodes.length : renderNodes.length
+    if (!geo || count === 0) return
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geo.computeBoundingSphere()
-  }, [renderNodes, positions])
+  }, [isMetalMode, traceNodes, renderNodes, positions])
 
-  // Recompute and upload colours when mode, range, or nodes change
+  // Build and upload colours
   useEffect(() => {
     const geo = geoRef.current
-    if (!geo || renderNodes.length === 0) return
-    const colors = buildColors(renderNodes, pcColorMode, thermalRange)
+    const count = isMetalMode ? traceNodes.length : renderNodes.length
+    if (!geo || count === 0) return
+    const colors = isMetalMode
+      ? buildMetalColors(traceNodes)
+      : buildColors(renderNodes, pcColorMode, thermalRange)
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     geo.attributes.color.needsUpdate = true
-  }, [renderNodes, pcColorMode, thermalRange])
+  }, [isMetalMode, traceNodes, renderNodes, pcColorMode, thermalRange])
 
   // Visibility toggle
   useEffect(() => {
     if (pointsRef.current) pointsRef.current.visible = pcVisible
   }, [pcVisible])
 
-  if (renderNodes.length === 0) return null
+  const hasNodes = isMetalMode ? traceNodes.length > 0 : renderNodes.length > 0
+  if (!hasNodes) return null
 
   return (
-    // renderOrder={999} ensures points always composite on top of all scene
-    // geometry (including the semi-transparent PCB X-ray mesh) regardless of
-    // Three.js transparent-object sort order.
     <points ref={pointsRef} visible={pcVisible} renderOrder={999}>
       <bufferGeometry ref={geoRef} />
       <pointsMaterial
@@ -179,9 +199,10 @@ export default function PointCloudLayer() {
 // ─── Legend data (exported for Toolbar) ──────────────────────────────────────
 
 export const PC_COLOR_MODE_LABELS: Record<PcColorMode, string> = {
-  body:     'Body',
-  delta_T:  'ΔT',
-  T_max:    'T max',
-  T_min:    'T min',
-  face_tag: 'Face',
+  body:          'Body',
+  delta_T:       'ΔT',
+  T_max:         'T max',
+  T_min:         'T min',
+  face_tag:      'Face',
+  metal_fraction: 'Metal',
 }
