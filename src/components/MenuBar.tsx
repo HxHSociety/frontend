@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import PointCloudDialog from './PointCloudDialog'
 import { useSimStore } from '../stores/simStore'
 import type { RpimConfig } from '../data/materialLibrary'
@@ -39,20 +40,26 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   }
 
   // ── import IPC-2581 (.cvg) via native file picker ─────────────
+  // Uses @tauri-apps/plugin-dialog (JS API) directly — avoids the
+  // spawn_blocking ↔ main-thread dispatch deadlock in WebView2.
   async function handleImport() {
-    setJobState({ status: 'running', message: 'Opening file picker…' })
-
-    const selectedPath = await invoke<string | null>('pick_file')
-    if (!selectedPath) {
-      setJobState({ status: 'idle', message: '' })
-      return
-    }
-
-    const name = selectedPath.replace(/^.*[\\/]/, '')
-    setImportedCvg(selectedPath, name)
-    onImport(selectedPath)
-
     try {
+      setJobState({ status: 'running', message: 'Opening file picker…' })
+
+      const selectedPath = await openDialog({
+        multiple: false,
+        filters: [{ name: 'IPC-2581 board', extensions: ['cvg', 'xml'] }],
+      })
+
+      if (!selectedPath) {
+        setJobState({ status: 'idle', message: '' })
+        return
+      }
+
+      const name = (selectedPath as string).replace(/^.*[\\/]/, '')
+      setImportedCvg(selectedPath as string, name)
+      onImport(selectedPath as string)
+
       setJobState({ status: 'running', message: `Converting ${name} → model.glb…` })
       await invoke<string>('run_import', { cvgPath: selectedPath })
       setJobState({ status: 'done', message: `Imported: ${name}` })
