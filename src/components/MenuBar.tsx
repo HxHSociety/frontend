@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { open as openDialog } from '@tauri-apps/plugin-dialog'
+import { listen } from '@tauri-apps/api/event'
 import PointCloudDialog from './PointCloudDialog'
 import { useSimStore } from '../stores/simStore'
 import type { RpimConfig } from '../data/materialLibrary'
@@ -40,25 +40,35 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   }
 
   // ── import IPC-2581 (.cvg) via native file picker ─────────────
-  // Uses @tauri-apps/plugin-dialog (JS API) directly — avoids the
-  // spawn_blocking ↔ main-thread dispatch deadlock in WebView2.
+  // Uses the event-based pick_file_emit Rust command:
+  //   1. invoke('pick_file_emit') returns immediately
+  //   2. Rust fires a "file-picked" event with the chosen path (or null)
+  //   3. We listen() for that event to get the result
+  // This avoids both the spawn_blocking deadlock AND the @tauri-apps/plugin-dialog
+  // __TAURI_INTERNALS__ path mismatch error on WebView2.
   async function handleImport() {
     try {
       setJobState({ status: 'running', message: 'Opening file picker…' })
 
-      const selectedPath = await openDialog({
-        multiple: false,
-        filters: [{ name: 'IPC-2581 board', extensions: ['cvg', 'xml'] }],
+      // Wire up the listener BEFORE invoking so we never miss the event
+      let resolveFilePick!: (path: string | null) => void
+      const filePickPromise = new Promise<string | null>(r => { resolveFilePick = r })
+      const unlisten = await listen<string | null>('file-picked', (event) => {
+        unlisten()
+        resolveFilePick(event.payload)
       })
+
+      await invoke('pick_file_emit')
+      const selectedPath = await filePickPromise
 
       if (!selectedPath) {
         setJobState({ status: 'idle', message: '' })
         return
       }
 
-      const name = (selectedPath as string).replace(/^.*[\\/]/, '')
-      setImportedCvg(selectedPath as string, name)
-      onImport(selectedPath as string)
+      const name = selectedPath.replace(/^.*[\\/]/, '')
+      setImportedCvg(selectedPath, name)
+      onImport(selectedPath)
 
       setJobState({ status: 'running', message: `Converting ${name} → model.glb…` })
       await invoke<string>('run_import', { cvgPath: selectedPath })
