@@ -6,6 +6,30 @@ import Viewer3D   from './components/Viewer3D'
 import ResultsPanel from './components/ResultsPanel'
 import MenuBar    from './components/MenuBar'
 
+// Show a prominent warning when the app is opened in a plain browser instead
+// of the Tauri native window.  The IPC bridge (__TAURI_INTERNALS__) is only
+// injected by the Tauri WebView — without it, no Rust commands work.
+function NotTauriWarning() {
+  const isTauri = !!(window as any).__TAURI_INTERNALS__
+  if (isTauri) return null
+  return (
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-sm">
+      <div className="bg-[#1a1a2e] border border-amber-500/60 rounded-xl p-8 max-w-md text-center shadow-2xl">
+        <div className="text-amber-400 text-4xl mb-4">⚠️</div>
+        <h2 className="text-white text-xl font-semibold mb-2">Open in the Tauri window</h2>
+        <p className="text-white/60 text-sm leading-relaxed">
+          You are viewing this page in a browser (<code className="text-amber-300">http://localhost:5173</code>).
+          The Tauri desktop window has not appeared yet or the build is still compiling.
+        </p>
+        <p className="text-white/50 text-xs mt-4">
+          Run <code className="text-green-300">npm run dev</code> from <code className="text-green-300">D:\ElectroniX</code>,
+          wait for Cargo to finish, then use the native window that appears.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
   // Start on the "new project" screen.  On mount ask the Rust backend
   // whether model.glb already exists (filesystem check — more reliable
@@ -24,6 +48,7 @@ export default function App() {
   if (isNewProject) {
     return (
       <div className="flex flex-col w-screen h-screen bg-[#0d0d1a] overflow-hidden">
+        <NotTauriWarning />
         <MenuBar onNew={handleNew} onImport={handleImport} />
         <div className="flex-1 flex items-center justify-center flex-col gap-4">
           <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -43,6 +68,7 @@ export default function App() {
 
   return (
     <div className="flex flex-col w-screen h-screen bg-[#0d0d1a] overflow-hidden">
+      <NotTauriWarning />
       <MenuBar onNew={handleNew} onImport={handleImport} />
       <Toolbar />
       <div className="flex flex-1 overflow-hidden">
