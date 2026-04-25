@@ -86,6 +86,32 @@ export const DEFAULT_PC_SETTINGS: PointCloudSettings = {
   rpim: { alpha_c: 4.0, q: 1.03, support_radius_multiplier: 2.5 },
 }
 
+// ─── Simulation case types ────────────────────────────────────────────────────
+
+export interface ThermalProfilePoint { time_min: number; temp_c: number }
+
+export type SimType   = 'standard' | 'user-defined'
+export type SimStatus = 'pending'  | 'running' | 'done' | 'error'
+
+export interface SimulationCase {
+  id:           string
+  name:         string
+  type:         SimType
+  standardKey?: string            // e.g. 'JEDEC-B'
+  ambientTemp_c: number           // default 25
+  profile:      ThermalProfilePoint[]
+  nCycles:      number
+  status:       SimStatus
+  outDir?:      string            // absolute path to results folder
+  pcprepPath?:  string
+  resultPath?:  string            // path to solder_fatigue.json
+  logLines?:    string[]          // rpim_pc.dat tail for display
+}
+
+// ─── Selection mode ───────────────────────────────────────────────────────────
+
+export type SelectionMode = 'body' | 'face' | 'edge' | 'vertex' | null
+
 // ─── Point cloud types ────────────────────────────────────────────────────────
 
 export type PcColorMode = 'body' | 'delta_T' | 'T_max' | 'T_min' | 'face_tag'
@@ -116,6 +142,19 @@ interface SimState {
   setImportedCvg:  (path: string, name: string) => void
   setPcSettings:   (s: PointCloudSettings) => void
   setJobState:     (j: JobState) => void
+
+  // ── Simulation cases ──
+  simCases:     SimulationCase[]
+  activeSimId:  string | null
+
+  addSimCase:    (s: SimulationCase) => void
+  updateSimCase: (id: string, patch: Partial<SimulationCase>) => void
+  removeSimCase: (id: string) => void
+  setActiveSimId:(id: string | null) => void
+
+  // ── Selection mode ──
+  selectionMode:    SelectionMode
+  setSelectionMode: (mode: SelectionMode) => void
 
   // ── Fatigue ──
   fatigueData:   FatigueData | null
@@ -171,6 +210,21 @@ export const useSimStore = create<SimState>((set) => ({
   setImportedCvg: (path, name) => set({ importedCvgPath: path, importedCvgName: name }),
   setPcSettings:  (s)    => set({ pcSettings: s }),
   setJobState:    (j)    => set({ jobState: j }),
+
+  // ── Simulation defaults ──
+  simCases:    [],
+  activeSimId: null,
+
+  addSimCase:     (s)    => set((st) => ({ simCases: [...st.simCases, s] })),
+  updateSimCase:  (id, patch) => set((st) => ({
+    simCases: st.simCases.map((c) => c.id === id ? { ...c, ...patch } : c),
+  })),
+  removeSimCase:  (id)   => set((st) => ({ simCases: st.simCases.filter((c) => c.id !== id) })),
+  setActiveSimId: (id)   => set({ activeSimId: id }),
+
+  // ── Selection mode defaults ──
+  selectionMode:    null,
+  setSelectionMode: (mode) => set({ selectionMode: mode }),
 
   // ── Fatigue defaults ──
   fatigueData:   null,

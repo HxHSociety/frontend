@@ -8,27 +8,14 @@ interface MenuBarProps {
   onImport: (filePath: string) => void
 }
 
-// ── helpers ──────────────────────────────────────────────────────────────────
-
-function downloadJson(filename: string, obj: unknown) {
-  const json = JSON.stringify(obj, null, 2)
-  const blob = new Blob([json], { type: 'application/json' })
-  const url  = URL.createObjectURL(blob)
-  const a    = Object.assign(document.createElement('a'), { href: url, download: filename })
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
-}
-
 // ─── component ────────────────────────────────────────────────────────────────
 
 export default function MenuBar({ onNew, onImport }: MenuBarProps) {
-  const [openMenu,            setOpenMenu]            = useState<string | null>(null)
-  const [showPcDialog,        setShowPcDialog]        = useState(false)
+  const [openMenu,     setOpenMenu]     = useState<string | null>(null)
+  const [showPcDialog, setShowPcDialog] = useState(false)
 
+  const importedCvgPath = useSimStore((s) => s.importedCvgPath)
   const importedCvgName = useSimStore((s) => s.importedCvgName)
-  const pcSettings      = useSimStore((s) => s.pcSettings)
   const setImportedCvg  = useSimStore((s) => s.setImportedCvg)
   const setJobState     = useSimStore((s) => s.setJobState)
 
@@ -41,55 +28,65 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
     setOpenMenu(null)
     switch (action) {
       case 'new':             return onNew()
-      case 'import-ipc2581':  return handleImport()
+      case 'import-ipc2581':  return void handleImport()
       case 'export-glb':      return console.log('Export GLB — TODO')
       case 'export-pcrep':    return console.log('Export PCPREP — TODO')
-      case 'control-settings':return setShowPcDialog(true)
-      case 'generate':        return handleGenerate()
-      case 'standard-loading':     return console.log('Standard loading — TODO')
-      case 'user-defined-loading': return console.log('User-defined loading — TODO')
+      case 'generate':        return handleOpenGenerate()
     }
   }
 
-  // ── import IPC-2581 (.cvg) ────────────────────────────────────
+  // ── import IPC-2581 (.cvg) via native file picker ─────────────
   async function handleImport() {
-    setJobState({ status: 'running', message: 'Opening CVG selector…' })
+    setJobState({ status: 'running', message: 'Opening file picker…' })
 
     const selectedPath = await invoke<string | null>('pick_file')
     if (!selectedPath) {
-      setJobState({ status: 'idle', message: 'Import cancelled' })
+      setJobState({ status: 'idle', message: '' })
       return
     }
 
-    const importedName = selectedPath.replace(/^.*[\\/]/, '')
-    setImportedCvg(selectedPath, importedName)
+    const name = selectedPath.replace(/^.*[\\/]/, '')
+    setImportedCvg(selectedPath, name)
     onImport(selectedPath)
 
     try {
-      setJobState({ status: 'running', message: `Converting ${importedName} → model.glb` })
+      setJobState({ status: 'running', message: `Converting ${name} → model.glb…` })
       await invoke<string>('run_import', { cvgPath: selectedPath })
-      setJobState({ status: 'done', message: `Imported ${importedName} and wrote model.glb to frontend/public` })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      setJobState({ status: 'error', message })
+      setJobState({ status: 'done', message: `Imported: ${name}` })
+    } catch (err) {
+      setJobState({ status: 'error', message: String(err) })
     }
   }
 
-  // ── Generate: build rpim_input.json and kick off pipeline ─────
-  function handleGenerate() {
-    if (!importedCvgName) {
-      setJobState({ status: 'error', message: 'No CVG file loaded — use File → Import first.' })
+  // ── Generate: open the settings dialog first ─────────────────
+  function handleOpenGenerate() {
+    if (!importedCvgPath) {
+      setJobState({ status: 'error', message: 'Import a CVG file first (File → Import).' })
       return
     }
+    setShowPcDialog(true)
+  }
 
-    // Write the rpim_input.json to the user's Downloads
-    const baseName = importedCvgName.replace(/\.(cvg|xml)$/i, '')
-    downloadJson(`${baseName}_rpim_input.json`, pcSettings)
+  // Called by the dialog when the user clicks "Generate"
+  async function handleGenerate(configJson: string) {
+    if (!importedCvgPath) return
 
-    setJobState({
-      status:  'running',
-      message: `Config saved. Run in terminal:\n  rpim_pc.exe "${importedCvgName}" "${baseName}_rpim_input.json" --out "${baseName}"`,
-    })
+    // Out dir = <cvg-parent>/simulations/pc_<timestamp>
+    const cvgDir = importedCvgPath.replace(/[\\/][^\\/]+$/, '')
+    const ts     = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+    const outDir = `${cvgDir}/simulations/pc_${ts}`
+
+    try {
+      setJobState({ status: 'running', message: 'Generating point cloud…' })
+      const pcprepPath = await invoke<string>('run_generate_pc', {
+        cvgPath:    importedCvgPath,
+        configJson,
+        outDir,
+      })
+      setJobState({ status: 'done', message: `Point cloud ready → ${pcprepPath}` })
+    } catch (err) {
+      setJobState({ status: 'error', message: String(err) })
+    }
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -106,7 +103,7 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
           <DropItem indent onClick={() => handleItemClick('import-ipc2581')}>
             IPC-2581 (.cvg)
             {importedCvgName && (
-              <span className="ml-2 text-white/30 text-xs truncate max-w-[100px]">
+              <span className="ml-2 text-white/30 text-xs truncate max-w-[120px]" title={importedCvgPath ?? ''}>
                 {importedCvgName}
               </span>
             )}
@@ -116,25 +113,27 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
           <DropItem indent onClick={() => handleItemClick('export-pcrep')}>PCPREP</DropItem>
         </MenuItem>
 
-        {/* Point Clouds */}
+        {/* Point Clouds — single Generate item; opens settings dialog first */}
         <MenuItem label="Point Clouds" id="pointclouds" openMenu={openMenu} onToggle={handleMenuClick}>
           <DropItem
             onClick={() => handleItemClick('generate')}
             disabled={!importedCvgName}
-            title={importedCvgName ? 'Generate rpim_input.json and run rpim_pc' : 'Import a CVG file first'}
+            title={importedCvgName
+              ? 'Configure node density then run rpim_pc'
+              : 'Import a CVG file first'}
           >
-            Generate
+            Generate…
           </DropItem>
         </MenuItem>
 
-        {/* Physics */}
+        {/* Physics — populated from SimulationBrowser via Physics menu */}
         <MenuItem label="Physics" id="physics" openMenu={openMenu} onToggle={handleMenuClick}>
           <Divider label="Solder Fatigue" />
-          <DropItem indent onClick={() => handleItemClick('standard-loading')}>
-            Standard Loading
+          <DropItem indent onClick={() => { setOpenMenu(null); window.dispatchEvent(new CustomEvent('new-sim', { detail: 'standard' })) }}>
+            Standard Loading…
           </DropItem>
-          <DropItem indent onClick={() => handleItemClick('user-defined-loading')}>
-            User-Defined Loading
+          <DropItem indent onClick={() => { setOpenMenu(null); window.dispatchEvent(new CustomEvent('new-sim', { detail: 'user-defined' })) }}>
+            User-Defined Loading…
           </DropItem>
         </MenuItem>
 
@@ -142,7 +141,12 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
         <StatusPill />
       </div>
 
-      {showPcDialog && <PointCloudDialog onClose={() => setShowPcDialog(false)} />}
+      {showPcDialog && (
+        <PointCloudDialog
+          onClose={() => setShowPcDialog(false)}
+          onGenerate={(json) => { setShowPcDialog(false); void handleGenerate(json) }}
+        />
+      )}
     </>
   )
 }
@@ -207,24 +211,19 @@ function Divider({ label }: { label?: string }) {
 
 function StatusPill() {
   const { status, message } = useSimStore((s) => s.jobState)
-  if (status === 'idle' && !message) return null
+  if (!message) return null
 
-  const colours: Record<string, string> = {
+  const cls: Record<string, string> = {
     idle:    'bg-white/10 text-white/50',
     running: 'bg-amber-500/20 text-amber-300',
     done:    'bg-green-500/20 text-green-300',
     error:   'bg-red-500/20 text-red-300',
   }
-  const icons: Record<string, string> = {
-    idle: '', running: '⏳', done: '✔', error: '✖',
-  }
+  const icon: Record<string, string> = { idle: '', running: '⏳', done: '✔', error: '✖' }
 
   return (
-    <div
-      className={`ml-4 px-3 py-0.5 rounded-full text-xs flex items-center gap-1.5 max-w-xs truncate ${colours[status]}`}
-      title={message}
-    >
-      {icons[status] && <span>{icons[status]}</span>}
+    <div className={`ml-4 px-3 py-0.5 rounded-full text-xs flex items-center gap-1.5 max-w-xs ${cls[status]}`} title={message}>
+      {icon[status] && <span>{icon[status]}</span>}
       <span className="truncate">{message.split('\n')[0]}</span>
     </div>
   )

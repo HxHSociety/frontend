@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import Toolbar from './components/Toolbar'
-import AssemblyPanel from './components/AssemblyPanel'
-import Viewer3D from './components/Viewer3D'
+import Toolbar    from './components/Toolbar'
+import LeftPanel  from './components/LeftPanel'
+import Viewer3D   from './components/Viewer3D'
 import ResultsPanel from './components/ResultsPanel'
-import MenuBar from './components/MenuBar'
+import MenuBar    from './components/MenuBar'
 
 export default function App() {
   const [isNewProject, setIsNewProject] = useState(false)
@@ -32,7 +32,7 @@ export default function App() {
       <MenuBar onNew={handleNew} onImport={handleImport} />
       <Toolbar />
       <div className="flex flex-1 overflow-hidden">
-        <AssemblyPanel />
+        <LeftPanel />
         <Viewer3D />
         <ResultsPanel />
       </div>

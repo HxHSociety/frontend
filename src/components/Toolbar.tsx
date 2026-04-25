@@ -1,5 +1,47 @@
-import { useSimStore, type PcColorMode } from '../stores/simStore'
+import { useSimStore, type PcColorMode, type SelectionMode } from '../stores/simStore'
 import { PC_COLOR_MODE_LABELS } from './PointCloudLayer'
+
+// ─── Selection mode icons (inline SVG) ───────────────────────────────────────
+
+const SEL_MODES: { mode: SelectionMode; label: string; tip: string; icon: React.ReactNode }[] = [
+  {
+    mode: 'body', label: 'Body', tip: 'Body selection — click a component in the 3D view to select it',
+    icon: (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+      </svg>
+    ),
+  },
+  {
+    mode: 'face', label: 'Face', tip: 'Face selection — click a surface face',
+    icon: (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+        <path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z" opacity="0.6"/>
+        <rect x="7" y="7" width="10" height="10" fill="#a78bfa" opacity="0.5"/>
+      </svg>
+    ),
+  },
+  {
+    mode: 'edge', label: 'Edge', tip: 'Edge selection — click a body edge',
+    icon: (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+        <line x1="3" y1="21" x2="21" y2="3"/>
+      </svg>
+    ),
+  },
+  {
+    mode: 'vertex', label: 'Vertex', tip: 'Vertex selection — click a corner point',
+    icon: (
+      <svg width="14" height="14" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4" fill="currentColor"/>
+        <circle cx="4"  cy="4"  r="2.5" fill="currentColor" opacity="0.4"/>
+        <circle cx="20" cy="4"  r="2.5" fill="currentColor" opacity="0.4"/>
+        <circle cx="4"  cy="20" r="2.5" fill="currentColor" opacity="0.4"/>
+        <circle cx="20" cy="20" r="2.5" fill="currentColor" opacity="0.4"/>
+      </svg>
+    ),
+  },
+]
 
 /** Blue→red gradient legend bar with labelled endpoints. */
 function ThermalLegend({ min, max, label }: { min: number; max: number; label: string }) {
@@ -51,6 +93,7 @@ export default function Toolbar() {
     pcPointSize, setPcPointSize,
     pcNodes, pcLoading, pcError,
     pcThermalRange,
+    selectionMode, setSelectionMode,
   } = useSimStore()
 
   const summary = fatigueData?.summary
@@ -76,6 +119,27 @@ export default function Toolbar() {
         <span className="font-semibold text-white text-sm tracking-wide">ElectroniX</span>
         <span className="text-white/30 text-sm">|</span>
         <span className="text-white/50 text-xs">Reliability Workbench</span>
+      </div>
+
+      <div className="w-px h-5 bg-white/10 shrink-0" />
+
+      {/* ── Selection mode ──────────────────────────────────────────────────── */}
+      <div className="flex items-center gap-0.5 bg-white/5 rounded-lg p-0.5">
+        {SEL_MODES.map(({ mode, label, tip, icon }) => (
+          <button
+            key={mode}
+            onClick={() => setSelectionMode(selectionMode === mode ? null : mode)}
+            title={tip}
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors ${
+              selectionMode === mode
+                ? 'bg-violet-600 text-white'
+                : 'text-white/45 hover:text-white/75'
+            }`}
+          >
+            {icon}
+            <span className="hidden sm:inline">{label}</span>
+          </button>
+        ))}
       </div>
 
       <div className="w-px h-5 bg-white/10 shrink-0" />

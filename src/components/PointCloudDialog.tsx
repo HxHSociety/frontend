@@ -50,9 +50,13 @@ function ResRow({
 
 // ── main dialog ───────────────────────────────────────────────────────────────
 
-interface Props { onClose: () => void }
+interface Props {
+  onClose:    () => void
+  /** Called with the serialised rpim_input.json when the user clicks Generate */
+  onGenerate: (configJson: string) => void
+}
 
-export default function PointCloudDialog({ onClose }: Props) {
+export default function PointCloudDialog({ onClose, onGenerate }: Props) {
   const storedSettings = useSimStore((s) => s.pcSettings)
   const setPcSettings  = useSimStore((s) => s.setPcSettings)
 
@@ -72,13 +76,13 @@ export default function PointCloudDialog({ onClose }: Props) {
     setS((prev) => ({ ...prev, rpim: { ...prev.rpim, [key]: v } }))
   }
 
-  function handleOk() {
-    // If global mode, sync per-body resolutions to default so rpim_pc
-    // gets consistent values whether or not it reads the bodies block.
+  function handleGenerate() {
+    // If global mode, sync per-body resolutions to default
     const committed: PointCloudSettings = controlType === 'global'
       ? { ...s, bodies: { PCB_substrate: s.default, solder_joints: s.default } }
       : s
     setPcSettings(committed)
+    onGenerate(JSON.stringify(committed, null, 2))
     onClose()
   }
 
@@ -174,10 +178,10 @@ export default function PointCloudDialog({ onClose }: Props) {
             Cancel
           </button>
           <button
-            onClick={handleOk}
+            onClick={handleGenerate}
             className="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded text-sm font-medium"
           >
-            OK
+            Generate
           </button>
         </div>
       </div>
