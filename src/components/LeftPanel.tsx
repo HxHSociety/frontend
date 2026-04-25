@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import AssemblyPanel    from './AssemblyPanel'
+import MaterialBrowser  from './MaterialBrowser'
 import SimulationBrowser from './SimulationBrowser'
 
 // ── Tab definitions ───────────────────────────────────────────────────────────
 
-type TabId = 'assembly' | 'simulation'
+type TabId = 'assembly' | 'material' | 'simulation'
 
 interface Tab {
   id:    TabId
@@ -19,6 +20,13 @@ const AssemblyIcon = () => (
     <rect x="14" y="3" width="7" height="7" rx="1" />
     <rect x="3" y="14" width="7" height="7" rx="1" />
     <rect x="14" y="14" width="7" height="7" rx="1" />
+  </svg>
+)
+
+const MaterialIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <rect x="7" y="7" width="10" height="10" rx="1"/>
+    <path d="M9 7V4M12 7V4M15 7V4M9 17v3M12 17v3M15 17v3M7 9H4M7 12H4M7 15H4M17 9h3M17 12h3M17 15h3"/>
   </svg>
 )
 
@@ -38,6 +46,7 @@ const PinIcon = ({ active }: { active: boolean }) => (
 
 const TABS: Tab[] = [
   { id: 'assembly',   label: 'Assembly',   icon: <AssemblyIcon />, title: 'Assembly — GLB body tree' },
+  { id: 'material',   label: 'Materials',  icon: <MaterialIcon />, title: 'Materials — library & body assignments' },
   { id: 'simulation', label: 'Simulation', icon: <SimIcon />,      title: 'Simulation — thermal cycling cases' },
 ]
 
@@ -107,22 +116,35 @@ export default function LeftPanel() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-[11px] font-medium transition-colors border-b-2 ${
+                className={`flex-1 flex items-center justify-center gap-1 py-2 text-[10px] font-medium transition-colors border-b-2 ${
                   activeTab === tab.id
                     ? 'text-white border-violet-500 bg-white/5'
                     : 'text-white/40 border-transparent hover:text-white/70 hover:bg-white/5'
                 }`}
+                title={tab.title}
               >
                 <span className="opacity-70">{tab.icon}</span>
-                {tab.label}
+                <span className="hidden lg:inline">{tab.label}</span>
               </button>
             ))}
           </div>
 
-          {/* Content */}
-          <div className="flex-1 overflow-hidden">
-            {activeTab === 'assembly'   && <AssemblyPanel />}
-            {activeTab === 'simulation' && <SimulationBrowser />}
+          {/*
+            ── Content — ALL three panels are always mounted to preserve state.
+               Only the active one is visible (display: flex / none).
+               This prevents SimulationBrowser from losing its simCases when the
+               user switches to Assembly or Material and back.
+          */}
+          <div className="flex-1 overflow-hidden relative">
+            <div className="h-full" style={{ display: activeTab === 'assembly'   ? 'block' : 'none' }}>
+              <AssemblyPanel />
+            </div>
+            <div className="h-full" style={{ display: activeTab === 'material'   ? 'block' : 'none' }}>
+              <MaterialBrowser />
+            </div>
+            <div className="h-full" style={{ display: activeTab === 'simulation' ? 'block' : 'none' }}>
+              <SimulationBrowser />
+            </div>
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { ThermalNode } from '../utils/parseThermalCsv'
+import type { RpimConfig } from '../data/materialLibrary'
 
 // ─── Fatigue types ────────────────────────────────────────────────────────────
 
@@ -182,6 +183,13 @@ interface SimState {
   showAll:          () => void
   hideAll:          (allMeshNames: string[]) => void
 
+  // ── Material browser ──
+  rpimConfig:    RpimConfig | null
+  pcprepPath:    string | null
+
+  setRpimConfig: (cfg: RpimConfig | null) => void
+  setPcprepPath: (p: string | null) => void
+
   // ── Point cloud ──
   pcNodes:        ThermalNode[]
   pcVisible:      boolean
@@ -271,6 +279,12 @@ export const useSimStore = create<SimState>((set) => ({
     hiddenMeshes:      new Set(allMeshNames),
     isolatedMeshNames: [],
   }),
+
+  // ── Material browser defaults ──
+  rpimConfig: null,
+  pcprepPath: null,
+  setRpimConfig: (cfg) => set({ rpimConfig: cfg }),
+  setPcprepPath: (p)   => set({ pcprepPath: p }),
 
   // ── Point cloud defaults ──
   pcNodes:        [],

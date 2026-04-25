@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import PointCloudDialog from './PointCloudDialog'
 import { useSimStore } from '../stores/simStore'
+import type { RpimConfig } from '../data/materialLibrary'
 
 interface MenuBarProps {
   onNew:    () => void
@@ -18,6 +19,8 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   const importedCvgName = useSimStore((s) => s.importedCvgName)
   const setImportedCvg  = useSimStore((s) => s.setImportedCvg)
   const setJobState     = useSimStore((s) => s.setJobState)
+  const setRpimConfig   = useSimStore((s) => s.setRpimConfig)
+  const setPcprepPath   = useSimStore((s) => s.setPcprepPath)
 
   // ── menu routing ─────────────────────────────────────────────
   function handleMenuClick(menu: string) {
@@ -78,12 +81,24 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
 
     try {
       setJobState({ status: 'running', message: 'Generating point cloud…' })
-      const pcprepPath = await invoke<string>('run_generate_pc', {
-        cvgPath:    importedCvgPath,
-        configJson,
-        outDir,
-      })
-      setJobState({ status: 'done', message: `Point cloud ready → ${pcprepPath}` })
+
+      const result = await invoke<{ pcprep_path: string; config_path: string; materials_path: string }>(
+        'run_generate_pc', { cvgPath: importedCvgPath, configJson, outDir }
+      )
+
+      // Store pcprep path for trace map in Material Browser
+      setPcprepPath(result.pcprep_path)
+
+      // Load and parse the body→material config written by rpim_pc
+      try {
+        const configStr = await invoke<string>('read_json_file', { path: result.config_path })
+        const rpimCfg = JSON.parse(configStr) as RpimConfig
+        setRpimConfig(rpimCfg)
+      } catch {
+        // config not available yet — non-fatal
+      }
+
+      setJobState({ status: 'done', message: `Point cloud ready` })
     } catch (err) {
       setJobState({ status: 'error', message: String(err) })
     }
