@@ -43,6 +43,15 @@ export default function App() {
       .catch(() => { /* Tauri not ready or file absent — stay on welcome screen */ })
   }, [])
 
+  // Show ResultsPanel only when at least one result set is available.
+  // When mesh is loaded but nothing is solved yet, the panel stays hidden so
+  // the full viewport is dedicated to the 3D model + point cloud.
+  // NOTE: must be called here (before any conditional return) to comply with
+  // the Rules of Hooks — hooks cannot be called after an early return.
+  const hasResults = useSimStore(
+    (s) => s.fatigueData !== null || s.creepNodes.length > 0 || s.pcNodes.length > 0
+  )
+
   const handleNew    = () => setIsNewProject(true)
   const handleImport = (_path: string) => setIsNewProject(false)
 
@@ -66,13 +75,6 @@ export default function App() {
       </div>
     )
   }
-
-  // Show ResultsPanel only when at least one result set is available.
-  // When mesh is loaded but nothing is solved yet, the panel stays hidden so
-  // the full viewport is dedicated to the 3D model + point cloud.
-  const hasResults = useSimStore(
-    (s) => s.fatigueData !== null || s.creepNodes.length > 0 || s.pcNodes.length > 0
-  )
 
   return (
     <div className="flex flex-col w-screen h-screen bg-[#0d0d1a] overflow-hidden">
