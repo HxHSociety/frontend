@@ -43,22 +43,7 @@ const SEL_MODES: { mode: SelectionMode; label: string; tip: string; icon: React.
   },
 ]
 
-/** Blue→red gradient legend bar with labelled endpoints. */
-function ThermalLegend({ min, max, label }: { min: number; max: number; label: string }) {
-  const fmt = (v: number) =>
-    Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(1)
-  return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-white/35 text-[9px] tabular-nums w-10 text-right">{fmt(min)}°</span>
-      <div
-        className="h-2.5 w-20 rounded-sm shrink-0"
-        style={{ background: 'linear-gradient(to right, #0000ff, #00ffff, #00ff00, #ffff00, #ff0000)' }}
-        title={`${label}: ${fmt(min)} → ${fmt(max)} °C`}
-      />
-      <span className="text-white/35 text-[9px] tabular-nums w-10">{fmt(max)}°</span>
-    </div>
-  )
-}
+// Legend is now rendered as an in-viewport overlay by ViewportLegend.tsx
 
 /** Tooltip descriptions for each point-cloud colour mode. */
 const PC_MODE_TIPS: Record<PcColorMode, string> = {
@@ -104,7 +89,6 @@ export default function Toolbar() {
     pcColorMode, setPcColorMode,
     pcPointSize, setPcPointSize,
     pcNodes, traceNodes, creepNodes, pcLoading, pcError,
-    pcThermalRange,
     selectionMode, setSelectionMode,
   } = useSimStore()
 
@@ -123,24 +107,7 @@ export default function Toolbar() {
     ...(creepNodes.length > 0  ? ['creep_energy', 'displacement_mag'] as PcColorMode[] : []),
   ]
 
-  // Creep range for legend
-  const creepRange = (() => {
-    if (!isCreepMode || creepNodes.length === 0) return null
-    if (pcColorMode === 'displacement_mag') {
-      const max = creepNodes.reduce((m, n) => Math.max(m, n.mag_um), 0)
-      return { min: 0, max, unit: 'µm', label: 'Displacement' }
-    }
-    const dwVals = creepNodes.map((n) => n.dw_mpa).filter((v) => v > 1e-11)
-    if (dwVals.length === 0) return null
-    return {
-      min: Math.min(...dwVals),
-      max: Math.max(...dwVals),
-      unit: 'MPa',
-      label: 'ΔW',
-    }
-  })()
-
-  // Solder-joint ΔT range (for legend + uniformity warning)
+  // Solder-joint ΔT range (for uniformity warning)
   const solderDeltaTRange = (() => {
     const joints = fatigueData?.top10_most_critical ?? []
     if (joints.length === 0) return null
@@ -268,68 +235,7 @@ export default function Toolbar() {
           </div>
         )}
 
-        {/* Metal mapping legend — blue (FR4) → red (Cu) */}
-        {pcVisible && isMetalMode && traceNodes.length > 0 && (
-          <>
-            <div className="w-px h-4 bg-white/10" />
-            <div className="flex items-center gap-1.5">
-              <span className="text-white/35 text-[9px]">FR4</span>
-              <div
-                className="h-2.5 w-20 rounded-sm shrink-0"
-                style={{ background: 'linear-gradient(to right, #0000ff, #ff0000)' }}
-                title="Blue = FR4 dielectric (metal_fraction=0) → Red = copper conductor (metal_fraction=1)"
-              />
-              <span className="text-white/35 text-[9px]">Cu</span>
-            </div>
-          </>
-        )}
-
-        {/* Thermal legend — only when a thermal mode is active and range is computed */}
-        {pcVisible && !isMetalMode && !isCreepMode && pcThermalRange && (
-          <>
-            <div className="w-px h-4 bg-white/10" />
-            <ThermalLegend
-              min={pcThermalRange.min}
-              max={pcThermalRange.max}
-              label={PC_COLOR_MODE_LABELS[pcColorMode]}
-            />
-            <span
-              className="text-white/25 text-[9px]"
-              title={`Range source: ${pcThermalRange.note}`}
-            >
-              ⓘ
-            </span>
-          </>
-        )}
-
-        {/* Creep / displacement legend */}
-        {pcVisible && isCreepMode && creepRange && (
-          <>
-            <div className="w-px h-4 bg-white/10" />
-            <div className="flex items-center gap-1.5">
-              <span className="text-white/35 text-[9px] tabular-nums">
-                {creepRange.min < 0.01
-                  ? creepRange.min.toExponential(1)
-                  : creepRange.min.toFixed(2)}
-              </span>
-              <div
-                className="h-2.5 w-20 rounded-sm shrink-0"
-                style={{
-                  background: pcColorMode === 'displacement_mag'
-                    ? 'linear-gradient(to right, #0000ff, #00ffff, #00ff00, #ffff00, #ff0000)'
-                    : 'linear-gradient(to right, #a855f7, #ec4899, #f97316, #eab308)',
-                }}
-                title={`${creepRange.label}: ${creepRange.min.toExponential(2)} → ${creepRange.max.toExponential(2)} ${creepRange.unit}`}
-              />
-              <span className="text-white/35 text-[9px] tabular-nums">
-                {creepRange.max < 0.01
-                  ? creepRange.max.toExponential(1)
-                  : creepRange.max.toFixed(2)}
-                {' '}{creepRange.unit}
-              </span>
-            </div>
-          </>
-        )}
+        {/* Legends are shown as in-viewport overlays by ViewportLegend.tsx */}
       </div>
 
       {/* ── Spacer ──────────────────────────────────────────────────────────── */}

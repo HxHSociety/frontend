@@ -14,6 +14,7 @@ import {
 import type { RpimBodyEntry, RpimConfig } from '../data/materialLibrary'
 import { parseThermalCsv } from '../utils/parseThermalCsv'
 import PointCloudLayer from './PointCloudLayer'
+import ViewportLegend from './ViewportLegend'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -535,6 +536,8 @@ export default function Viewer3D() {
       >
         <Scene />
       </Canvas>
+      {/* In-viewport colour legend — HTML overlay, outside Canvas */}
+      <ViewportLegend />
     </div>
   )
 }

@@ -458,19 +458,45 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
     pending: '', running: '⏳', done: '✔', error: '✖',
   }
 
+  const importedCvgPath = useSimStore((s) => s.importedCvgPath)
+
   async function handleSolve() {
     setCtxMenu(null)
-    if (!sim.pcprepPath || !sim.outDir) {
-      setJobState({ status: 'error', message: `"${sim.name}": run Point Clouds → Generate first.` })
-      return
-    }
     updateSimCase(sim.id, { status: 'running' })
     try {
-      setJobState({ status: 'running', message: `Solving "${sim.name}"…` })
-      const resultPath = await invoke<string>('run_solver', {
-        pcprepPath: sim.pcprepPath,
-        outDir:     sim.outDir,
-      })
+      let resultPath: string
+      if (sim.pcprepPath && sim.outDir) {
+        // Point cloud already generated — run solver directly
+        setJobState({ status: 'running', message: `Solving "${sim.name}"…` })
+        resultPath = await invoke<string>('run_solver', {
+          pcprepPath: sim.pcprepPath,
+          outDir:     sim.outDir,
+        })
+      } else if (importedCvgPath) {
+        // No pcprep yet — auto-generate point cloud then solve
+        const outDir = importedCvgPath.replace(/[/\\][^/\\]+$/, '')   // parent dir of CVG
+        setJobState({
+          status: 'running',
+          message: `Auto-generating point cloud for "${sim.name}"…`,
+        })
+        resultPath = await invoke<string>('run_solver_auto', {
+          cvgPath: importedCvgPath,
+          outDir,
+        })
+        // Persist the auto-generated paths for future runs
+        const baseName = importedCvgPath.replace(/\\/g, '/').split('/').pop()?.replace(/\.[^.]+$/, '') ?? 'board'
+        updateSimCase(sim.id, {
+          pcprepPath: `${outDir}/${baseName}.pcprep`,
+          outDir,
+        })
+      } else {
+        setJobState({
+          status: 'error',
+          message: `"${sim.name}": no board file found. Import an IPC-2581 file first.`,
+        })
+        updateSimCase(sim.id, { status: 'error' })
+        return
+      }
       updateSimCase(sim.id, { status: 'done', resultPath })
       setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
     } catch (err) {
@@ -479,8 +505,8 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
     }
   }
 
-  // If no pcprepPath yet, auto-fill from importedCvgPath-based convention
-  const canSolve = !!sim.pcprepPath
+  // Can solve when we have a pcprep OR when we have a CVG to auto-generate from
+  const canSolve = !!(sim.pcprepPath || importedCvgPath)
 
   return (
     <>

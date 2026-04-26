@@ -458,45 +458,213 @@ function ThermalTab() {
   )
 }
 
+// ─── Creep analysis tab ───────────────────────────────────────────────────────
+
+interface JointCreepStats {
+  body_name:   string
+  ref_des:     string
+  pin:         string
+  max_dw_mpa:  number
+  max_mag_um:  number
+  node_count:  number
+}
+
+function CreepTab() {
+  const creepNodes = useSimStore((s) => s.creepNodes)
+
+  const { joints, maxDw, maxMag } = useMemo(() => {
+    if (creepNodes.length === 0) return { joints: [], maxDw: 1, maxMag: 1 }
+
+    const map = new Map<string, JointCreepStats>()
+    for (const n of creepNodes) {
+      if (!n.body_name.startsWith('solder_')) continue
+      let s = map.get(n.body_name)
+      if (!s) {
+        // body_name is e.g. "solder_U3001_A1" → ref_des=U3001, pin=A1
+        const parts = n.body_name.slice('solder_'.length).split('_')
+        const pin  = parts.pop() ?? ''
+        const ref  = parts.join('_')
+        s = { body_name: n.body_name, ref_des: ref, pin, max_dw_mpa: 0, max_mag_um: 0, node_count: 0 }
+        map.set(n.body_name, s)
+      }
+      s.node_count++
+      if (n.dw_mpa  > s.max_dw_mpa) s.max_dw_mpa  = n.dw_mpa
+      if (n.mag_um  > s.max_mag_um) s.max_mag_um  = n.mag_um
+    }
+
+    const sorted = [...map.values()].sort((a, b) => b.max_dw_mpa - a.max_dw_mpa)
+    const mDw  = sorted.reduce((m, j) => Math.max(m, j.max_dw_mpa), 1e-9)
+    const mMag = sorted.reduce((m, j) => Math.max(m, j.max_mag_um), 1e-9)
+    return { joints: sorted, maxDw: mDw, maxMag: mMag }
+  }, [creepNodes])
+
+  if (creepNodes.length === 0) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
+        <div className="text-3xl opacity-30">🔬</div>
+        <p className="text-white/40 text-xs leading-relaxed">
+          No non-linear analysis results loaded yet.
+          Run a simulation to generate creep data.
+        </p>
+      </div>
+    )
+  }
+
+  const top = joints.slice(0, 20)
+  const solderCount = joints.length
+  const nonSolderCount = new Set(
+    creepNodes.filter((n) => !n.body_name.startsWith('solder_')).map((n) => n.body_name)
+  ).size
+
+  return (
+    <>
+      {/* Summary strip */}
+      <div className="px-4 py-3 shrink-0 border-b border-white/10">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="bg-white/[0.04] rounded-lg px-3 py-2 text-center">
+            <div className="text-white/40 text-[9px] uppercase tracking-wider mb-0.5">Solder Joints</div>
+            <div className="text-white text-base font-bold">{solderCount}</div>
+          </div>
+          <div className="bg-white/[0.04] rounded-lg px-3 py-2 text-center">
+            <div className="text-white/40 text-[9px] uppercase tracking-wider mb-0.5">Bodies</div>
+            <div className="text-white text-base font-bold">{nonSolderCount}</div>
+          </div>
+          <div className="bg-white/[0.04] rounded-lg px-3 py-2 text-center">
+            <div className="text-white/40 text-[9px] uppercase tracking-wider mb-0.5">Total Nodes</div>
+            <div className="text-white text-base font-bold">
+              {creepNodes.length >= 1000
+                ? `${(creepNodes.length / 1000).toFixed(0)}k`
+                : creepNodes.length}
+            </div>
+          </div>
+        </div>
+
+        {/* ΔW range bar */}
+        <div className="mt-3 flex items-center gap-2">
+          <span className="text-white/30 text-[9px] tabular-nums w-16 text-right">
+            {maxDw < 0.01 ? maxDw.toExponential(1) : maxDw.toFixed(4)} MPa
+          </span>
+          <div
+            className="flex-1 h-1.5 rounded-full"
+            style={{ background: 'linear-gradient(to right, #a855f7, #ec4899, #f97316, #eab308)' }}
+            title="Creep energy density range (ΔW)"
+          />
+          <span className="text-white/30 text-[9px] tabular-nums w-8">max</span>
+        </div>
+        <div className="flex justify-between text-[9px] text-white/20 mt-0.5 px-16">
+          <span>Low ΔW (long life)</span><span>High ΔW (short life)</span>
+        </div>
+
+        <p className="text-white/20 text-[9px] mt-1.5 leading-snug">
+          ΔW = Anand viscoplastic creep strain energy density [MPa] per solder joint.
+          Higher ΔW → shorter fatigue life via Darveaux Nf model.
+        </p>
+      </div>
+
+      {/* Top joints list */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-1">
+        <div className="text-white/40 text-[10px] uppercase tracking-wider px-1 mb-1.5">
+          Top {top.length} Critical Joints (by ΔW)
+        </div>
+        {top.map((j, i) => {
+          const dwPct  = maxDw  > 0 ? (j.max_dw_mpa  / maxDw)  * 100 : 0
+          const hue    = (1 - j.max_dw_mpa / maxDw) * 60   // yellow (60°) → red (0°)
+          const color  = `hsl(${hue.toFixed(0)},100%,55%)`
+          return (
+            <div key={j.body_name}
+              className="w-full text-left px-3 py-2 rounded-lg border border-transparent
+                         bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/10 transition-all">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-white/30 text-[10px] w-4 shrink-0">#{i + 1}</span>
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                <span className="text-white/85 text-xs font-medium flex-1 truncate">
+                  {j.ref_des}
+                  <span className="text-white/40 font-normal"> pin {j.pin}</span>
+                </span>
+                <span className="text-[10px] font-semibold tabular-nums shrink-0" style={{ color }}>
+                  {j.max_dw_mpa < 0.001
+                    ? j.max_dw_mpa.toExponential(2)
+                    : j.max_dw_mpa.toFixed(4)} MPa
+                </span>
+              </div>
+              <div className="mt-1.5 mb-1 h-1 rounded-full bg-white/10 overflow-hidden">
+                <div className="h-full rounded-full" style={{ width: `${dwPct}%`, backgroundColor: color }} />
+              </div>
+              <div className="flex justify-between text-[10px] text-white/40 tabular-nums">
+                <span>|u| {j.max_mag_um.toFixed(2)} µm</span>
+                <span>{j.node_count} nodes</span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
 // ─── Public component ─────────────────────────────────────────────────────────
 
-type Tab = 'thermal' | 'fatigue'
+type ResultSet = 'fatigue' | 'nonlinear' | 'thermal'
 
 export default function ResultsPanel() {
-  const [activeTab, setActiveTab] = useState<Tab>('fatigue')
+  const [activeResultSet, setActiveResultSet] = useState<ResultSet>('fatigue')
 
-  const TABS: { id: Tab; label: string; icon: string }[] = [
-    { id: 'fatigue',  label: 'Solder Fatigue', icon: '⬡' },
-    { id: 'thermal',  label: 'Thermal',         icon: '🌡' },
+  // Available result sets depend on what data is loaded
+  const fatigueData  = useSimStore((s) => s.fatigueData)
+  const creepNodes   = useSimStore((s) => s.creepNodes)
+  const pcNodes      = useSimStore((s) => s.pcNodes)
+
+  const availableSets: { id: ResultSet; label: string; icon: string }[] = [
+    ...(fatigueData              ? [{ id: 'fatigue'   as ResultSet, label: 'Solder Fatigue',   icon: '⬡' }] : []),
+    ...(creepNodes.length > 0    ? [{ id: 'nonlinear' as ResultSet, label: 'Non Linear (Creep)', icon: '🔬' }] : []),
+    ...(pcNodes.length > 0       ? [{ id: 'thermal'   as ResultSet, label: 'Thermal',           icon: '🌡' }] : []),
   ]
+
+  // Ensure active set stays valid
+  const activeSet = availableSets.find((s) => s.id === activeResultSet)
+    ? activeResultSet
+    : (availableSets[0]?.id ?? 'fatigue')
 
   return (
     <aside className="w-72 shrink-0 bg-[#111122] border-l border-white/10 flex flex-col overflow-hidden">
-      {/* Header + tabs */}
+      {/* Header + result-set selector */}
       <div className="px-4 pt-3 pb-0 border-b border-white/10 shrink-0">
-        <h2 className="text-white/90 text-sm font-semibold mb-2.5">Results</h2>
-        <div className="flex gap-0.5">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setActiveTab(t.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-t-md text-xs font-medium transition-colors border-b-2 ${
-                activeTab === t.id
-                  ? 'bg-white/8 border-violet-500 text-white'
-                  : 'border-transparent text-white/45 hover:text-white/70 hover:bg-white/5'
-              }`}
+        <div className="flex items-center justify-between mb-2.5">
+          <h2 className="text-white/90 text-sm font-semibold">Results</h2>
+
+          {/* Combobox — only when multiple sets available */}
+          {availableSets.length > 1 && (
+            <select
+              value={activeSet}
+              onChange={(e) => setActiveResultSet(e.target.value as ResultSet)}
+              className="bg-[#0d0d1a] border border-white/15 rounded px-2 py-0.5
+                         text-white/75 text-xs focus:outline-none focus:border-violet-500/60
+                         cursor-pointer"
             >
-              <span className="text-[11px]">{t.icon}</span>
-              {t.label}
-            </button>
-          ))}
+              {availableSets.map((s) => (
+                <option key={s.id} value={s.id}>{s.icon} {s.label}</option>
+              ))}
+            </select>
+          )}
         </div>
+
+        {/* Tab strip when only one result set available (simpler look) */}
+        {availableSets.length <= 1 && availableSets[0] && (
+          <div className="flex gap-0.5">
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-t-md text-xs font-medium
+                            bg-white/8 border-b-2 border-violet-500 text-white">
+              <span className="text-[11px]">{availableSets[0].icon}</span>
+              {availableSets[0].label}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Tab content */}
       <div className="flex flex-col flex-1 overflow-hidden">
-        {activeTab === 'fatigue'  && <FatigueTab />}
-        {activeTab === 'thermal'  && <ThermalTab />}
+        {activeSet === 'fatigue'   && <FatigueTab />}
+        {activeSet === 'nonlinear' && <CreepTab />}
+        {activeSet === 'thermal'   && <ThermalTab />}
       </div>
     </aside>
   )

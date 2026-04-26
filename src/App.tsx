@@ -5,6 +5,7 @@ import LeftPanel  from './components/LeftPanel'
 import Viewer3D   from './components/Viewer3D'
 import ResultsPanel from './components/ResultsPanel'
 import MenuBar    from './components/MenuBar'
+import { useSimStore } from './stores/simStore'
 
 // Show a prominent warning when the app is opened in a plain browser instead
 // of the Tauri native window.  The IPC bridge (__TAURI_INTERNALS__) is only
@@ -66,6 +67,13 @@ export default function App() {
     )
   }
 
+  // Show ResultsPanel only when at least one result set is available.
+  // When mesh is loaded but nothing is solved yet, the panel stays hidden so
+  // the full viewport is dedicated to the 3D model + point cloud.
+  const hasResults = useSimStore(
+    (s) => s.fatigueData !== null || s.creepNodes.length > 0 || s.pcNodes.length > 0
+  )
+
   return (
     <div className="flex flex-col w-screen h-screen bg-[#0d0d1a] overflow-hidden">
       <NotTauriWarning />
@@ -74,7 +82,7 @@ export default function App() {
       <div className="flex flex-1 overflow-hidden">
         <LeftPanel />
         <Viewer3D />
-        <ResultsPanel />
+        {hasResults && <ResultsPanel />}
       </div>
     </div>
   )
