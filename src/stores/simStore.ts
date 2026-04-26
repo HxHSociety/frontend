@@ -115,7 +115,11 @@ export type SelectionMode = 'body' | 'face' | 'edge' | 'vertex' | null
 
 // ─── Point cloud types ────────────────────────────────────────────────────────
 
-export type PcColorMode = 'body' | 'delta_T' | 'T_max' | 'T_min' | 'face_tag' | 'metal_fraction'
+export type PcColorMode =
+  | 'body' | 'delta_T' | 'T_max' | 'T_min' | 'face_tag'
+  | 'metal_fraction'
+  | 'creep_energy'       // ΔW [MPa] from Anand creep solver (solder joints only)
+  | 'displacement_mag'   // |u| [µm] free thermal expansion magnitude
 
 /** One PCB point-cloud node from the *PCB_POINT_CLOUD section of a .pcprep file.
  *  metal_fraction: 0 = pure FR4 dielectric, 1 = pure copper conductor. */
@@ -124,6 +128,20 @@ export interface TraceNode {
   y:              number
   z:              number
   metal_fraction: number
+}
+
+/** One node from _creep_contour.csv — displacement + creep energy per node. */
+export interface CreepNode {
+  node_id:  number
+  body_name: string
+  x:        number
+  y:        number
+  z:        number
+  ux_um:    number   // x-displacement [µm]
+  uy_um:    number   // y-displacement [µm]
+  uz_um:    number   // z-displacement [µm]
+  mag_um:   number   // |u| magnitude [µm]
+  dw_mpa:   number   // creep strain energy density [MPa] (0 for non-solder)
 }
 
 // Re-export so consumers don't need to import from two places
@@ -202,6 +220,7 @@ interface SimState {
   // ── Point cloud ──
   pcNodes:        ThermalNode[]
   traceNodes:     TraceNode[]        // PCB metal-fraction nodes from .pcprep
+  creepNodes:     CreepNode[]        // per-node displacement + ΔW from creep solver
   pcVisible:      boolean
   pcColorMode:    PcColorMode
   pcPointSize:    number
@@ -211,6 +230,7 @@ interface SimState {
 
   setPcNodes:         (nodes: ThermalNode[]) => void
   setTraceNodes:      (nodes: TraceNode[]) => void
+  setCreepNodes:      (nodes: CreepNode[]) => void
   setPcVisible:       (v: boolean) => void
   setPcColorMode:     (mode: PcColorMode) => void
   setPcPointSize:     (size: number) => void
@@ -300,6 +320,7 @@ export const useSimStore = create<SimState>((set) => ({
   // ── Point cloud defaults ──
   pcNodes:        [],
   traceNodes:     [],
+  creepNodes:     [],
   pcVisible:      false,
   pcColorMode:    'body',
   pcPointSize:    10,
@@ -309,6 +330,7 @@ export const useSimStore = create<SimState>((set) => ({
 
   setPcNodes:        (nodes) => set({ pcNodes: nodes, pcLoading: false, pcError: null }),
   setTraceNodes:     (nodes) => set({ traceNodes: nodes }),
+  setCreepNodes:     (nodes) => set({ creepNodes: nodes }),
   setPcVisible:      (v)     => set({ pcVisible: v }),
   setPcColorMode:    (mode)  => set({ pcColorMode: mode }),
   setPcPointSize:    (size)  => set({ pcPointSize: size }),

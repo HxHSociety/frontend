@@ -26,7 +26,7 @@ import { useRef, useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { useSimStore } from '../stores/simStore'
 import { smartNodeRange, bodyHue } from '../utils/parseThermalCsv'
-import type { ThermalNode, TraceNode, PcColorMode } from '../stores/simStore'
+import type { ThermalNode, TraceNode, CreepNode, PcColorMode } from '../stores/simStore'
 
 // ─── Colour helpers ───────────────────────────────────────────────────────────
 
@@ -94,11 +94,60 @@ function buildMetalColors(nodes: TraceNode[]): Float32Array {
   return colors
 }
 
+/**
+ * Build displacement-magnitude colours: cool blue (0) → yellow → red (max).
+ * Uses a 5-stop rainbow ramp: blue→cyan→green→yellow→red.
+ */
+function buildDispColors(nodes: CreepNode[]): { colors: Float32Array; max: number } {
+  const mags = nodes.map((n) => n.mag_um)
+  const maxVal = mags.reduce((a, b) => Math.max(a, b), 1e-9)
+  const colors = new Float32Array(nodes.length * 3)
+  const c = new THREE.Color()
+  for (let i = 0; i < nodes.length; i++) {
+    const t = Math.max(0, Math.min(1, nodes[i].mag_um / maxVal))
+    // Blue→cyan→green→yellow→red via HSL: hue goes 240→0 (2/3 → 0)
+    c.setHSL((1 - t) * 0.667, 1.0, 0.5)
+    colors[i * 3]     = c.r
+    colors[i * 3 + 1] = c.g
+    colors[i * 3 + 2] = c.b
+  }
+  return { colors, max: maxVal }
+}
+
+/**
+ * Build creep strain energy density colours.
+ * Non-solder nodes (dw_mpa = 0) shown as dim grey.
+ * Solder nodes: purple (low ΔW) → orange → yellow (high ΔW).
+ */
+function buildCreepColors(nodes: CreepNode[]): { colors: Float32Array; min: number; max: number } {
+  // Range over non-zero ΔW only
+  const dwVals = nodes.map((n) => n.dw_mpa).filter((v) => v > 1e-11)
+  const minDw = dwVals.length > 0 ? Math.min(...dwVals) : 0
+  const maxDw = dwVals.length > 0 ? Math.max(...dwVals) : 1
+  const colors = new Float32Array(nodes.length * 3)
+  const c = new THREE.Color()
+  for (let i = 0; i < nodes.length; i++) {
+    const dw = nodes[i].dw_mpa
+    if (dw < 1e-11) {
+      // Non-solder: neutral dark grey
+      c.setRGB(0.15, 0.15, 0.18)
+    } else {
+      // Map to purple(0.85)→magenta→red→orange→yellow(0.15) — danger heatmap
+      const t = maxDw > minDw ? Math.max(0, Math.min(1, (dw - minDw) / (maxDw - minDw))) : 0.5
+      c.setHSL(0.85 - t * 0.70, 1.0, 0.5)
+    }
+    colors[i * 3]     = c.r
+    colors[i * 3 + 1] = c.g
+    colors[i * 3 + 2] = c.b
+  }
+  return { colors, min: minDw, max: maxDw }
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function PointCloudLayer() {
   const {
-    pcNodes, traceNodes, pcVisible, pcColorMode, pcPointSize,
+    pcNodes, traceNodes, creepNodes, pcVisible, pcColorMode, pcPointSize,
     setPcThermalRange,
   } = useSimStore()
 
@@ -106,10 +155,11 @@ export default function PointCloudLayer() {
   const pointsRef = useRef<THREE.Points>(null)
 
   const isMetalMode = pcColorMode === 'metal_fraction'
+  const isCreepMode = pcColorMode === 'creep_energy' || pcColorMode === 'displacement_mag'
 
-  // ── Thermal range (only used for non-metal thermal modes) ────────────────
+  // ── Thermal range (only used for non-metal, non-creep thermal modes) ─────
   const thermalRange = useMemo(() => {
-    if (isMetalMode || pcNodes.length === 0 ||
+    if (isMetalMode || isCreepMode || pcNodes.length === 0 ||
         pcColorMode === 'body' || pcColorMode === 'face_tag') {
       return { min: 0, max: 1, note: '' }
     }
@@ -117,67 +167,85 @@ export default function PointCloudLayer() {
       pcColorMode === 'delta_T' ? 'delta_T_c' :
       pcColorMode === 'T_max'   ? 'T_max_c'   : 'T_min_c'
     return smartNodeRange(pcNodes, field)
-  }, [pcNodes, pcColorMode, isMetalMode])
+  }, [pcNodes, pcColorMode, isMetalMode, isCreepMode])
 
   // Publish range to Toolbar legend
   useEffect(() => {
-    if (!isMetalMode && pcColorMode !== 'body' && pcColorMode !== 'face_tag') {
+    if (!isMetalMode && !isCreepMode &&
+        pcColorMode !== 'body' && pcColorMode !== 'face_tag') {
       setPcThermalRange(thermalRange)
     } else {
       setPcThermalRange(null)
     }
-  }, [thermalRange, pcColorMode, isMetalMode, setPcThermalRange])
+  }, [thermalRange, pcColorMode, isMetalMode, isCreepMode, setPcThermalRange])
 
-  // ── Active node set and positions ────────────────────────────────────────
+  // ── Active node set ───────────────────────────────────────────────────────
   const renderNodes = useMemo<ThermalNode[]>(() => pcNodes, [pcNodes])
 
+  // ── Positions ─────────────────────────────────────────────────────────────
   const positions = useMemo<Float32Array>(() => {
     if (isMetalMode) {
-      // Use trace-node XYZ (in mm, same coordinate space as the GLB)
       const buf = new Float32Array(traceNodes.length * 3)
       for (let i = 0; i < traceNodes.length; i++) {
-        buf[i * 3]   = traceNodes[i].x
-        buf[i * 3+1] = traceNodes[i].y
-        buf[i * 3+2] = traceNodes[i].z
+        buf[i * 3] = traceNodes[i].x; buf[i * 3+1] = traceNodes[i].y; buf[i * 3+2] = traceNodes[i].z
+      }
+      return buf
+    }
+    if (isCreepMode) {
+      const buf = new Float32Array(creepNodes.length * 3)
+      for (let i = 0; i < creepNodes.length; i++) {
+        buf[i * 3] = creepNodes[i].x; buf[i * 3+1] = creepNodes[i].y; buf[i * 3+2] = creepNodes[i].z
       }
       return buf
     }
     const buf = new Float32Array(renderNodes.length * 3)
     for (let i = 0; i < renderNodes.length; i++) {
-      buf[i * 3]   = renderNodes[i].x_mm
-      buf[i * 3+1] = renderNodes[i].y_mm
-      buf[i * 3+2] = renderNodes[i].z_mm
+      buf[i * 3] = renderNodes[i].x_mm; buf[i * 3+1] = renderNodes[i].y_mm; buf[i * 3+2] = renderNodes[i].z_mm
     }
     return buf
-  }, [isMetalMode, traceNodes, renderNodes])
+  }, [isMetalMode, isCreepMode, traceNodes, creepNodes, renderNodes])
 
-  // Upload positions
+  // ── Upload positions ──────────────────────────────────────────────────────
   useEffect(() => {
     const geo = geoRef.current
-    const count = isMetalMode ? traceNodes.length : renderNodes.length
+    const count = isMetalMode ? traceNodes.length
+                : isCreepMode ? creepNodes.length
+                : renderNodes.length
     if (!geo || count === 0) return
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geo.computeBoundingSphere()
-  }, [isMetalMode, traceNodes, renderNodes, positions])
+  }, [isMetalMode, isCreepMode, traceNodes, creepNodes, renderNodes, positions])
 
-  // Build and upload colours
+  // ── Build and upload colours ──────────────────────────────────────────────
   useEffect(() => {
     const geo = geoRef.current
-    const count = isMetalMode ? traceNodes.length : renderNodes.length
+    const count = isMetalMode ? traceNodes.length
+                : isCreepMode ? creepNodes.length
+                : renderNodes.length
     if (!geo || count === 0) return
-    const colors = isMetalMode
-      ? buildMetalColors(traceNodes)
-      : buildColors(renderNodes, pcColorMode, thermalRange)
+
+    let colors: Float32Array
+    if (isMetalMode) {
+      colors = buildMetalColors(traceNodes)
+    } else if (pcColorMode === 'displacement_mag') {
+      colors = buildDispColors(creepNodes).colors
+    } else if (pcColorMode === 'creep_energy') {
+      colors = buildCreepColors(creepNodes).colors
+    } else {
+      colors = buildColors(renderNodes, pcColorMode, thermalRange)
+    }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     geo.attributes.color.needsUpdate = true
-  }, [isMetalMode, traceNodes, renderNodes, pcColorMode, thermalRange])
+  }, [isMetalMode, isCreepMode, traceNodes, creepNodes, renderNodes, pcColorMode, thermalRange])
 
-  // Visibility toggle
+  // ── Visibility ────────────────────────────────────────────────────────────
   useEffect(() => {
     if (pointsRef.current) pointsRef.current.visible = pcVisible
   }, [pcVisible])
 
-  const hasNodes = isMetalMode ? traceNodes.length > 0 : renderNodes.length > 0
+  const hasNodes = isMetalMode ? traceNodes.length > 0
+                 : isCreepMode ? creepNodes.length > 0
+                 : renderNodes.length > 0
   if (!hasNodes) return null
 
   return (
@@ -199,10 +267,12 @@ export default function PointCloudLayer() {
 // ─── Legend data (exported for Toolbar) ──────────────────────────────────────
 
 export const PC_COLOR_MODE_LABELS: Record<PcColorMode, string> = {
-  body:          'Body',
-  delta_T:       'ΔT',
-  T_max:         'T max',
-  T_min:         'T min',
-  face_tag:      'Face',
-  metal_fraction: 'Metal',
+  body:             'Body',
+  delta_T:          'ΔT',
+  T_max:            'T max',
+  T_min:            'T min',
+  face_tag:         'Face',
+  metal_fraction:   'Metal',
+  creep_energy:     'ΔW',
+  displacement_mag: 'Disp',
 }

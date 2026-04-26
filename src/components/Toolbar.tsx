@@ -85,6 +85,14 @@ const PC_MODE_TIPS: Record<PcColorMode, string> = {
     'Metal — copper (red) vs FR4 dielectric (blue) distribution at each PCB point-cloud node. ' +
     'metal_fraction=1 → pure copper trace, metal_fraction=0 → pure FR4 substrate. ' +
     'Available after point cloud generation (rpim_pc).',
+  creep_energy:
+    'ΔW — Anand viscoplastic creep strain energy density per solder joint [MPa]. ' +
+    'Purple = low ΔW (long life), yellow = high ΔW (short life). ' +
+    'Non-solder nodes shown as grey. Load _creep_contour.csv to enable.',
+  displacement_mag:
+    'Disp — free-thermal-expansion displacement magnitude |u| [µm] at the hot extreme. ' +
+    'Blue = small displacement (near board centre), red = large (corners and mismatched materials). ' +
+    'Captures CTE mismatch deformation. Load _creep_contour.csv to enable.',
 }
 
 const BASE_PC_MODES: PcColorMode[] = ['body', 'delta_T', 'T_max', 'T_min', 'face_tag']
@@ -95,18 +103,42 @@ export default function Toolbar() {
     pcVisible, setPcVisible,
     pcColorMode, setPcColorMode,
     pcPointSize, setPcPointSize,
-    pcNodes, traceNodes, pcLoading, pcError,
+    pcNodes, traceNodes, creepNodes, pcLoading, pcError,
     pcThermalRange,
     selectionMode, setSelectionMode,
   } = useSimStore()
 
   const summary = fatigueData?.summary
-  const isMetalMode       = pcColorMode === 'metal_fraction'
-  const activeNodeCount   = isMetalMode ? traceNodes.length : pcNodes.length
-  // Show metal_fraction mode button only when trace nodes are loaded
-  const pcModes: PcColorMode[] = traceNodes.length > 0
-    ? [...BASE_PC_MODES, 'metal_fraction']
-    : BASE_PC_MODES
+  const isMetalMode = pcColorMode === 'metal_fraction'
+  const isCreepMode = pcColorMode === 'creep_energy' || pcColorMode === 'displacement_mag'
+
+  const activeNodeCount = isMetalMode ? traceNodes.length
+                        : isCreepMode ? creepNodes.length
+                        : pcNodes.length
+
+  // Build available modes: always show base; append extras when data loaded
+  const pcModes: PcColorMode[] = [
+    ...BASE_PC_MODES,
+    ...(traceNodes.length > 0  ? ['metal_fraction' as PcColorMode] : []),
+    ...(creepNodes.length > 0  ? ['creep_energy', 'displacement_mag'] as PcColorMode[] : []),
+  ]
+
+  // Creep range for legend
+  const creepRange = (() => {
+    if (!isCreepMode || creepNodes.length === 0) return null
+    if (pcColorMode === 'displacement_mag') {
+      const max = creepNodes.reduce((m, n) => Math.max(m, n.mag_um), 0)
+      return { min: 0, max, unit: 'µm', label: 'Displacement' }
+    }
+    const dwVals = creepNodes.map((n) => n.dw_mpa).filter((v) => v > 1e-11)
+    if (dwVals.length === 0) return null
+    return {
+      min: Math.min(...dwVals),
+      max: Math.max(...dwVals),
+      unit: 'MPa',
+      label: 'ΔW',
+    }
+  })()
 
   // Solder-joint ΔT range (for legend + uniformity warning)
   const solderDeltaTRange = (() => {
@@ -199,7 +231,7 @@ export default function Toolbar() {
         </button>
 
         {/* Color mode selector — only when visible and at least one node set is loaded */}
-        {pcVisible && (pcNodes.length > 0 || traceNodes.length > 0) && (
+        {pcVisible && (pcNodes.length > 0 || traceNodes.length > 0 || creepNodes.length > 0) && (
           <div className="flex items-center gap-0.5 bg-white/5 rounded-lg p-0.5">
             {pcModes.map((mode) => (
               <button
@@ -219,7 +251,7 @@ export default function Toolbar() {
         )}
 
         {/* Point size control — only when visible */}
-        {pcVisible && (pcNodes.length > 0 || traceNodes.length > 0) && (
+        {pcVisible && (pcNodes.length > 0 || traceNodes.length > 0 || creepNodes.length > 0) && (
           <div className="flex items-center gap-1.5">
             <span className="text-white/35 text-[10px]">pt</span>
             <input
@@ -253,7 +285,7 @@ export default function Toolbar() {
         )}
 
         {/* Thermal legend — only when a thermal mode is active and range is computed */}
-        {pcVisible && !isMetalMode && pcThermalRange && (
+        {pcVisible && !isMetalMode && !isCreepMode && pcThermalRange && (
           <>
             <div className="w-px h-4 bg-white/10" />
             <ThermalLegend
@@ -267,6 +299,35 @@ export default function Toolbar() {
             >
               ⓘ
             </span>
+          </>
+        )}
+
+        {/* Creep / displacement legend */}
+        {pcVisible && isCreepMode && creepRange && (
+          <>
+            <div className="w-px h-4 bg-white/10" />
+            <div className="flex items-center gap-1.5">
+              <span className="text-white/35 text-[9px] tabular-nums">
+                {creepRange.min < 0.01
+                  ? creepRange.min.toExponential(1)
+                  : creepRange.min.toFixed(2)}
+              </span>
+              <div
+                className="h-2.5 w-20 rounded-sm shrink-0"
+                style={{
+                  background: pcColorMode === 'displacement_mag'
+                    ? 'linear-gradient(to right, #0000ff, #00ffff, #00ff00, #ffff00, #ff0000)'
+                    : 'linear-gradient(to right, #a855f7, #ec4899, #f97316, #eab308)',
+                }}
+                title={`${creepRange.label}: ${creepRange.min.toExponential(2)} → ${creepRange.max.toExponential(2)} ${creepRange.unit}`}
+              />
+              <span className="text-white/35 text-[9px] tabular-nums">
+                {creepRange.max < 0.01
+                  ? creepRange.max.toExponential(1)
+                  : creepRange.max.toFixed(2)}
+                {' '}{creepRange.unit}
+              </span>
+            </div>
           </>
         )}
       </div>
