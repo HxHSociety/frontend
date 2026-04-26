@@ -464,41 +464,62 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
     setCtxMenu(null)
     updateSimCase(sim.id, { status: 'running' })
     try {
-      let resultPath: string
       if (sim.pcprepPath && sim.outDir) {
-        // Point cloud already generated — run solver directly
+        // ── Point cloud already generated — write .pcsim then solve ────────────
+        const outDir  = sim.outDir
+        const simSlug = sim.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)
+        const pcsimPath = `${outDir}/${simSlug}.pcsim`
+
+        setJobState({ status: 'running', message: `Preparing .pcsim for "${sim.name}"…` })
+        await invoke<string>('write_pcsim', {
+          params: {
+            pcprep_path: sim.pcprepPath,
+            ambient_c:   sim.ambientTemp_c,
+            curve_name:  sim.standardKey ?? 'user-profile',
+            profile_pts: sim.profile.map((p) => [p.time_min, p.temp_c]),
+            n_cycles:    sim.nCycles,
+            pad_d_mm:    0.5,
+            solder_h_mm: 0.30,
+          },
+          outPath: pcsimPath,
+        })
+        updateSimCase(sim.id, { pcsimPath })
+
         setJobState({ status: 'running', message: `Solving "${sim.name}"…` })
-        resultPath = await invoke<string>('run_solver', {
-          pcprepPath: sim.pcprepPath,
-          outDir:     sim.outDir,
+        // Pass .pcsim path; rpim_solver detects extension and reads loads from it
+        await invoke<string>('run_solver', {
+          pcprepPath: pcsimPath,
+          outDir,
         })
+
+        // Output files use the pcsim stem as base name
+        const resultPath     = `${outDir}/${simSlug}_solder_fatigue.json`
+        const creepPcresPath = `${outDir}/${simSlug}_creep.pcres`
+        updateSimCase(sim.id, { status: 'done', resultPath, creepPcresPath })
+        setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
+
       } else if (importedCvgPath) {
-        // No pcprep yet — auto-generate point cloud then solve
-        const outDir = importedCvgPath.replace(/[/\\][^/\\]+$/, '')   // parent dir of CVG
-        setJobState({
-          status: 'running',
-          message: `Auto-generating point cloud for "${sim.name}"…`,
-        })
-        resultPath = await invoke<string>('run_solver_auto', {
-          cvgPath: importedCvgPath,
-          outDir,
-        })
-        // Persist the auto-generated paths for future runs
+        // ── No pcprep yet — auto-generate point cloud then solve ────────────────
+        const outDir   = importedCvgPath.replace(/[/\\][^/\\]+$/, '')
         const baseName = importedCvgPath.replace(/\\/g, '/').split('/').pop()?.replace(/\.[^.]+$/, '') ?? 'board'
-        updateSimCase(sim.id, {
-          pcprepPath: `${outDir}/${baseName}.pcprep`,
-          outDir,
-        })
+        setJobState({ status: 'running', message: `Auto-generating point cloud for "${sim.name}"…` })
+
+        await invoke<string>('run_solver_auto', { cvgPath: importedCvgPath, outDir })
+
+        // Persist auto-generated paths for future runs
+        const pcprepPath     = `${outDir}/${baseName}.pcprep`
+        const resultPath     = `${outDir}/${baseName}_solder_fatigue.json`
+        const creepPcresPath = `${outDir}/${baseName}_creep.pcres`
+        updateSimCase(sim.id, { status: 'done', pcprepPath, outDir, resultPath, creepPcresPath })
+        setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
+
       } else {
         setJobState({
           status: 'error',
           message: `"${sim.name}": no board file found. Import an IPC-2581 file first.`,
         })
         updateSimCase(sim.id, { status: 'error' })
-        return
       }
-      updateSimCase(sim.id, { status: 'done', resultPath })
-      setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
     } catch (err) {
       updateSimCase(sim.id, { status: 'error' })
       setJobState({ status: 'error', message: String(err) })

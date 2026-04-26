@@ -105,7 +105,9 @@ export interface SimulationCase {
   status:       SimStatus
   outDir?:      string            // absolute path to results folder
   pcprepPath?:  string
+  pcsimPath?:   string            // path to the written .pcsim load deck
   resultPath?:  string            // path to solder_fatigue.json
+  creepPcresPath?: string         // path to _creep.pcres binary results
   logLines?:    string[]          // rpim_pc.dat tail for display
 }
 
