@@ -5,6 +5,8 @@ import {
   useSimStore,
   type SimulationCase,
   type ThermalProfilePoint,
+  type CreepNode,
+  type FatigueData,
 } from '../stores/simStore'
 import {
   STANDARDS_BY_CATEGORY,
@@ -460,6 +462,41 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
 
   const importedCvgPath = useSimStore((s) => s.importedCvgPath)
   const sessionId       = useSimStore((s) => s.sessionId)
+  const setCreepNodes   = useSimStore((s) => s.setCreepNodes)
+  const setFatigueData  = useSimStore((s) => s.setFatigueData)
+  const setPcColorMode  = useSimStore((s) => s.setPcColorMode)
+  const setPcVisible    = useSimStore((s) => s.setPcVisible)
+
+  // Called after every successful solve to populate the store with creep + fatigue data.
+  async function loadResults(resultPath: string, creepPcresPath: string) {
+    // Load fatigue JSON → FatiguePanel + risk pill counts in toolbar
+    try {
+      const jsonStr = await invoke<string>('read_json_file', { path: resultPath })
+      setFatigueData(JSON.parse(jsonStr) as FatigueData)
+    } catch (e) {
+      console.warn('Could not load fatigue JSON:', e)
+    }
+
+    // Load solder-only creep nodes from pcres → ΔW and displacement contour
+    try {
+      type CreepRec = { type: 'Creep'; node_id: number; body_name: string
+                        x: number; y: number; z: number
+                        ux_um: number; uy_um: number; uz_um: number
+                        mag_um: number; dw_mpa: number }
+      const recs = await invoke<CreepRec[]>('read_pcres_solder', { path: creepPcresPath })
+      const nodes: CreepNode[] = recs.map((r) => ({
+        node_id: r.node_id, body_name: r.body_name,
+        x: r.x, y: r.y, z: r.z,
+        ux_um: r.ux_um, uy_um: r.uy_um, uz_um: r.uz_um,
+        mag_um: r.mag_um, dw_mpa: r.dw_mpa,
+      }))
+      setCreepNodes(nodes)
+      setPcColorMode('creep_energy')
+      setPcVisible(true)
+    } catch (e) {
+      console.warn('Could not load creep pcres:', e)
+    }
+  }
 
   async function handleSolve() {
     setCtxMenu(null)
@@ -501,6 +538,7 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
         const creepPcresPath = resultPath.replace('_solder_fatigue.json', '_creep.pcres')
         updateSimCase(sim.id, { status: 'done', resultPath, creepPcresPath })
         setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
+        void loadResults(resultPath, creepPcresPath)
 
       } else if (importedCvgPath) {
         // ── No pcprep yet — auto-generate point cloud then solve ────────────────
@@ -517,9 +555,10 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
           status: 'done',
           resultPath:   result.fatigue_path,
           creepPcresPath,
-          pcprepPath:   result.pcprep_path,   // save so re-solve skips pc generation
+          pcprepPath:   result.pcprep_path,
         })
         setJobState({ status: 'done', message: `"${sim.name}" solved → ${result.fatigue_path}` })
+        void loadResults(result.fatigue_path, creepPcresPath)
 
       } else {
         throw new Error(`"${sim.name}": no board file found. Import an IPC-2581 file first.`)
