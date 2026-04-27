@@ -506,15 +506,20 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
         // ── No pcprep yet — auto-generate point cloud then solve ────────────────
         setJobState({ status: 'running', message: `Auto-generating point cloud for "${sim.name}"…` })
 
-        const resultPath = await invoke<string>('run_solver_auto', {
+        const result = await invoke<{ fatigue_path: string; pcprep_path: string }>('run_solver_auto', {
           cvgPath: importedCvgPath,
           sessionId: sid,
           simName,
         })
 
-        const creepPcresPath = resultPath.replace('_solder_fatigue.json', '_creep.pcres')
-        updateSimCase(sim.id, { status: 'done', resultPath, creepPcresPath })
-        setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
+        const creepPcresPath = result.fatigue_path.replace('_solder_fatigue.json', '_creep.pcres')
+        updateSimCase(sim.id, {
+          status: 'done',
+          resultPath:   result.fatigue_path,
+          creepPcresPath,
+          pcprepPath:   result.pcprep_path,   // save so re-solve skips pc generation
+        })
+        setJobState({ status: 'done', message: `"${sim.name}" solved → ${result.fatigue_path}` })
 
       } else {
         throw new Error(`"${sim.name}": no board file found. Import an IPC-2581 file first.`)
