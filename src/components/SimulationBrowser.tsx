@@ -459,20 +459,26 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
   }
 
   const importedCvgPath = useSimStore((s) => s.importedCvgPath)
+  const sessionId       = useSimStore((s) => s.sessionId)
 
   async function handleSolve() {
     setCtxMenu(null)
     updateSimCase(sim.id, { status: 'running' })
     try {
-      if (sim.pcprepPath && sim.outDir) {
-        // ── Point cloud already generated — write .pcsim then solve ────────────
-        const outDir  = sim.outDir
-        const simSlug = sim.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)
-        const pcsimPath = `${outDir}/${simSlug}.pcsim`
+      const sid     = sessionId
+      const simName = sim.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)
 
+      if (!sid) {
+        throw new Error('No active session — import a board file first (File → Import).')
+      }
+
+      if (sim.pcprepPath) {
+        // ── Point cloud already generated — write .pcsim then solve ────────────
         setJobState({ status: 'running', message: `Preparing .pcsim for "${sim.name}"…` })
-        await invoke<string>('write_pcsim', {
+        const pcsimPath = await invoke<string>('write_pcsim_file', {
           params: {
+            session_id:  sid,
+            sim_name:    simName,
             pcprep_path: sim.pcprepPath,
             ambient_c:   sim.ambientTemp_c,
             curve_name:  sim.standardKey ?? 'user-profile',
@@ -481,44 +487,37 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
             pad_d_mm:    0.5,
             solder_h_mm: 0.30,
           },
-          outPath: pcsimPath,
         })
         updateSimCase(sim.id, { pcsimPath })
 
         setJobState({ status: 'running', message: `Solving "${sim.name}"…` })
-        // Pass .pcsim path; rpim_solver detects extension and reads loads from it
-        await invoke<string>('run_solver', {
-          pcprepPath: pcsimPath,
-          outDir,
+        const resultPath = await invoke<string>('run_solver', {
+          pcsimPath,
+          sessionId: sid,
+          simName,
         })
 
-        // Output files use the pcsim stem as base name
-        const resultPath     = `${outDir}/${simSlug}_solder_fatigue.json`
-        const creepPcresPath = `${outDir}/${simSlug}_creep.pcres`
+        // Derive creep pcres path from same folder
+        const creepPcresPath = resultPath.replace('_solder_fatigue.json', '_creep.pcres')
         updateSimCase(sim.id, { status: 'done', resultPath, creepPcresPath })
         setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
 
       } else if (importedCvgPath) {
         // ── No pcprep yet — auto-generate point cloud then solve ────────────────
-        const outDir   = importedCvgPath.replace(/[/\\][^/\\]+$/, '')
-        const baseName = importedCvgPath.replace(/\\/g, '/').split('/').pop()?.replace(/\.[^.]+$/, '') ?? 'board'
         setJobState({ status: 'running', message: `Auto-generating point cloud for "${sim.name}"…` })
 
-        await invoke<string>('run_solver_auto', { cvgPath: importedCvgPath, outDir })
+        const resultPath = await invoke<string>('run_solver_auto', {
+          cvgPath: importedCvgPath,
+          sessionId: sid,
+          simName,
+        })
 
-        // Persist auto-generated paths for future runs
-        const pcprepPath     = `${outDir}/${baseName}.pcprep`
-        const resultPath     = `${outDir}/${baseName}_solder_fatigue.json`
-        const creepPcresPath = `${outDir}/${baseName}_creep.pcres`
-        updateSimCase(sim.id, { status: 'done', pcprepPath, outDir, resultPath, creepPcresPath })
+        const creepPcresPath = resultPath.replace('_solder_fatigue.json', '_creep.pcres')
+        updateSimCase(sim.id, { status: 'done', resultPath, creepPcresPath })
         setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
 
       } else {
-        setJobState({
-          status: 'error',
-          message: `"${sim.name}": no board file found. Import an IPC-2581 file first.`,
-        })
-        updateSimCase(sim.id, { status: 'error' })
+        throw new Error(`"${sim.name}": no board file found. Import an IPC-2581 file first.`)
       }
     } catch (err) {
       updateSimCase(sim.id, { status: 'error' })

@@ -17,6 +17,8 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
 
   const importedCvgPath = useSimStore((s) => s.importedCvgPath)
   const importedCvgName = useSimStore((s) => s.importedCvgName)
+  const sessionId       = useSimStore((s) => s.sessionId)
+  const setSessionId    = useSimStore((s) => s.setSessionId)
   const setImportedCvg  = useSimStore((s) => s.setImportedCvg)
   const setJobState     = useSimStore((s) => s.setJobState)
   const setRpimConfig   = useSimStore((s) => s.setRpimConfig)
@@ -30,12 +32,18 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   function handleItemClick(action: string) {
     setOpenMenu(null)
     switch (action) {
-      case 'new':             return onNew()
+      case 'new':             return handleNew()
       case 'import-ipc2581':  return void handleImport()
       case 'export-glb':      return console.log('Export GLB — TODO')
       case 'export-pcrep':    return console.log('Export PCPREP — TODO')
       case 'generate':        return handleOpenGenerate()
     }
+  }
+
+  function handleNew() {
+    // Reset session so the next import creates a fresh folder.
+    setSessionId(null)
+    onNew()
   }
 
   // ── import IPC-2581 (.cvg) via native file picker ─────────────
@@ -65,15 +73,25 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
 
       const name = selectedPath.replace(/^.*[\\/]/, '')
       setImportedCvg(selectedPath, name)
-      onImport(selectedPath)
 
       // Clear previous material state so Viewer3D regenerates default
       // assignments from the new model's mesh names after load.
       setRpimConfig(null)
       setPcprepPath(null)
 
+      // Create a new session if one doesn't exist yet for this project.
+      let sid = sessionId
+      if (!sid) {
+        const dirs = await tauriInvoke('new_session') as { session_id: string }
+        sid = dirs.session_id
+        setSessionId(sid)
+      }
+
       setJobState({ status: 'running', message: `Converting ${name} → model.glb…` })
-      await tauriInvoke('run_import', { cvgPath: selectedPath })
+      await tauriInvoke('run_import', { cvgPath: selectedPath, sessionId: sid })
+
+      // Switch to main viewer only after GLB is ready.
+      onImport(selectedPath)
       setJobState({ status: 'done', message: `Imported: ${name}` })
     } catch (err) {
       console.error('Import error:', err)
@@ -94,24 +112,29 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   async function handleGenerate(configJson: string) {
     if (!importedCvgPath) return
 
-    // Out dir = <cvg-parent>/simulations/pc_<timestamp>
-    const cvgDir = importedCvgPath.replace(/[\\/][^\\/]+$/, '')
-    const ts     = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-    const outDir = `${cvgDir}/simulations/pc_${ts}`
+    const tauriInvoke = getTauriInvoke()
+
+    // Ensure a session exists (it should — import creates it, but guard anyway).
+    let sid = sessionId
+    if (!sid) {
+      const dirs = await tauriInvoke('new_session') as { session_id: string }
+      sid = dirs.session_id
+      setSessionId(sid)
+    }
 
     try {
       setJobState({ status: 'running', message: 'Generating point cloud…' })
 
-      const result = await invoke<{ pcprep_path: string; config_path: string; materials_path: string }>(
-        'run_generate_pc', { cvgPath: importedCvgPath, configJson, outDir }
-      )
+      const result = await tauriInvoke('run_generate_pc', {
+        cvgPath: importedCvgPath, configJson, sessionId: sid,
+      }) as { pcprep_path: string; config_path: string; materials_path: string }
 
       // Store pcprep path for trace map in Material Browser
       setPcprepPath(result.pcprep_path)
 
       // Load and parse the body→material config written by rpim_pc
       try {
-        const configStr = await invoke<string>('read_json_file', { path: result.config_path })
+        const configStr = await tauriInvoke('read_json_file', { path: result.config_path }) as string
         const rpimCfg = JSON.parse(configStr) as RpimConfig
         setRpimConfig(rpimCfg)
       } catch {

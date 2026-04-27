@@ -163,6 +163,10 @@ export interface JobState {
 }
 
 interface SimState {
+  // ── Session ──
+  sessionId:    string | null
+  setSessionId: (id: string | null) => void
+
   // ── Import ──
   importedCvgPath: string | null
   importedCvgName: string | null
@@ -242,6 +246,10 @@ interface SimState {
 }
 
 export const useSimStore = create<SimState>((set) => ({
+  // ── Session defaults ──
+  sessionId:    null,
+  setSessionId: (id) => set({ sessionId: id }),
+
   // ── Import defaults ──
   importedCvgPath: null,
   importedCvgName: null,
