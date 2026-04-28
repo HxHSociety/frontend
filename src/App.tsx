@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, Component, type ReactNode, type ErrorInfo } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import Toolbar    from './components/Toolbar'
 import LeftPanel  from './components/LeftPanel'
@@ -6,6 +6,48 @@ import Viewer3D   from './components/Viewer3D'
 import ResultsPanel from './components/ResultsPanel'
 import MenuBar    from './components/MenuBar'
 import { useSimStore } from './stores/simStore'
+
+// ─── Error boundary ───────────────────────────────────────────────────────────
+// Catches any render-time exception in the subtree and shows a recovery UI
+// instead of a blank white screen.
+
+interface EBState { hasError: boolean; message: string }
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, EBState> {
+  constructor(props: { children: ReactNode }) {
+    super(props)
+    this.state = { hasError: false, message: '' }
+  }
+
+  static getDerivedStateFromError(err: unknown): EBState {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { hasError: true, message: msg }
+  }
+
+  componentDidCatch(err: Error, info: ErrorInfo) {
+    console.error('[AppErrorBoundary] Render error:', err, info.componentStack)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex flex-col w-screen h-screen bg-[#0d0d1a] items-center justify-center gap-4 p-8">
+          <div className="text-3xl">⚠️</div>
+          <p className="text-red-400 text-sm font-semibold">A rendering error occurred</p>
+          <p className="text-white/50 text-xs text-center max-w-sm break-words">{this.state.message}</p>
+          <button
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            className="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-sm rounded"
+          >
+            Try to recover
+          </button>
+          <p className="text-white/25 text-[10px]">Check the browser console (F12) for details.</p>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 // Show a prominent warning when the app is opened in a plain browser instead
 // of the Tauri native window.  The IPC bridge (__TAURI_INTERNALS__) is only
@@ -77,15 +119,23 @@ export default function App() {
   }
 
   return (
-    <div className="flex flex-col w-screen h-screen bg-[#0d0d1a] overflow-hidden">
-      <NotTauriWarning />
-      <MenuBar onNew={handleNew} onImport={handleImport} />
-      <Toolbar />
-      <div className="flex flex-1 overflow-hidden">
-        <LeftPanel />
-        <Viewer3D />
-        {hasResults && <ResultsPanel />}
+    <AppErrorBoundary>
+      <div className="flex flex-col w-screen h-screen bg-[#0d0d1a] overflow-hidden">
+        <NotTauriWarning />
+        <MenuBar onNew={handleNew} onImport={handleImport} />
+        <Toolbar />
+        <div className="flex flex-1 overflow-hidden">
+          <LeftPanel />
+          <AppErrorBoundary>
+            <Viewer3D />
+          </AppErrorBoundary>
+          {hasResults && (
+            <AppErrorBoundary>
+              <ResultsPanel />
+            </AppErrorBoundary>
+          )}
+        </div>
       </div>
-    </div>
+    </AppErrorBoundary>
   )
 }

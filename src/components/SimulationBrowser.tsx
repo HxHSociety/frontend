@@ -544,21 +544,25 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
         // ── No pcprep yet — auto-generate point cloud then solve ────────────────
         setJobState({ status: 'running', message: `Auto-generating point cloud for "${sim.name}"…` })
 
-        const result = await invoke<{ fatigue_path: string; pcprep_path: string }>('run_solver_auto', {
+        // run_solver_auto returns { fatigue_path, pcprep_path } in newer builds;
+        // older builds returned a plain String path — handle both shapes.
+        const raw = await invoke<{ fatigue_path: string; pcprep_path: string } | string>('run_solver_auto', {
           cvgPath: importedCvgPath,
           sessionId: sid,
           simName,
         })
+        const fatiguePath = typeof raw === 'string' ? raw : raw.fatigue_path
+        const pcprepPath  = typeof raw === 'string' ? undefined : raw.pcprep_path
 
-        const creepPcresPath = result.fatigue_path.replace('_solder_fatigue.json', '_creep.pcres')
+        const creepPcresPath = fatiguePath.replace('_solder_fatigue.json', '_creep.pcres')
         updateSimCase(sim.id, {
           status: 'done',
-          resultPath:   result.fatigue_path,
+          resultPath:   fatiguePath,
           creepPcresPath,
-          pcprepPath:   result.pcprep_path,
+          ...(pcprepPath ? { pcprepPath } : {}),
         })
-        setJobState({ status: 'done', message: `"${sim.name}" solved → ${result.fatigue_path}` })
-        void loadResults(result.fatigue_path, creepPcresPath)
+        setJobState({ status: 'done', message: `"${sim.name}" solved → ${fatiguePath}` })
+        void loadResults(fatiguePath, creepPcresPath)
 
       } else {
         throw new Error(`"${sim.name}": no board file found. Import an IPC-2581 file first.`)
