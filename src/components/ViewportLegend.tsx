@@ -108,18 +108,6 @@ export default function ViewportLegend() {
 
     const mode: PcColorMode = pcColorMode
 
-    // Thermal modes — need computed range from PointCloudLayer
-    if (mode === 'delta_T' || mode === 'T_max' || mode === 'T_min') {
-      if (!pcThermalRange || pcNodes.length === 0) return null
-      return {
-        label:    PC_COLOR_MODE_LABELS[mode],
-        unit:     '°C',
-        gradient: 'linear-gradient(to right, #0000ff, #00ffff, #00ff00, #ffff00, #ff0000)',
-        min:      pcThermalRange.min,
-        max:      pcThermalRange.max,
-      }
-    }
-
     // Metal fraction
     if (mode === 'metal_fraction') {
       if (traceNodes.length === 0) return null
@@ -148,14 +136,28 @@ export default function ViewportLegend() {
     // Creep energy density (ΔW)
     if (mode === 'creep_energy') {
       if (creepNodes.length === 0) return null
-      const dwVals = creepNodes.map((n) => n.dw_mpa).filter((v) => v > 1e-11)
-      if (dwVals.length === 0) return null
+      
+      let min = Infinity
+      let max = -Infinity
+      let found = false
+      
+      for (let i = 0; i < creepNodes.length; i++) {
+        const v = creepNodes[i].dw_mpa
+        if (v > 1e-11) {
+          if (v < min) min = v
+          if (v > max) max = v
+          found = true
+        }
+      }
+      
+      if (!found) return null
+      
       return {
         label:    'ΔW',
         unit:     'MPa',
         gradient: 'linear-gradient(to right, #a855f7, #ec4899, #f97316, #eab308)',
-        min:      Math.min(...dwVals),
-        max:      Math.max(...dwVals),
+        min,
+        max,
       }
     }
 

@@ -74,16 +74,59 @@ function NotTauriWarning() {
 }
 
 export default function App() {
-  // Start on the "new project" screen.  On mount ask the Rust backend
-  // whether model.glb already exists (filesystem check — more reliable
-  // than fetch() inside Tauri's WebView2 custom-asset protocol).
-  const [isNewProject, setIsNewProject] = useState(true)
+  const {
+    setSessionId,
+    setSessionDirs,
+    setModelPath,
+    setPcprepPath,
+    setFatiguePath,
+    setThermalCsvPath,
+    setCreepPcresPath,
+  } = useSimStore()
+  const [isNewProject, setIsNewProject] = useState<boolean | null>(null)
 
   useEffect(() => {
-    invoke<boolean>('check_model_exists')
-      .then(exists => { if (exists) setIsNewProject(false) })
-      .catch(() => { /* Tauri not ready or file absent — stay on welcome screen */ })
-  }, [])
+    const startup = async () => {
+      try {
+        const session = await invoke<any>('get_startup_session')
+        console.log('[App] Startup session:', session)
+
+        if (session) {
+          setSessionId(session.sessionId)
+          setSessionDirs(session)
+
+          const status = await invoke<any>('get_session_status', { sessionId: session.sessionId })
+          console.log('[App] Session status:', status)
+
+          if (status.modelGlb) {
+            setModelPath(status.modelGlb)
+            setIsNewProject(false)
+
+            if (status.pcprep) {
+              setPcprepPath(status.pcprep)
+            }
+            if (status.thermalCsv) {
+              setThermalCsvPath(status.thermalCsv)
+            }
+            if (status.fatigueJson) {
+              setFatiguePath(status.fatigueJson)
+            }
+            if (status.creepPcres) {
+              setCreepPcresPath(status.creepPcres)
+            }
+          } else {
+            setIsNewProject(true)
+          }
+        } else {
+          setIsNewProject(true)
+        }
+      } catch (err) {
+        console.error('[App] Startup failed:', err)
+        setIsNewProject(true)
+      }
+    }
+    startup()
+  }, [setSessionId, setSessionDirs, setModelPath, setPcprepPath, setFatiguePath, setThermalCsvPath, setCreepPcresPath])
 
   // Show ResultsPanel only when at least one result set is available.
   // When mesh is loaded but nothing is solved yet, the panel stays hidden so
@@ -96,6 +139,10 @@ export default function App() {
 
   const handleNew    = () => setIsNewProject(true)
   const handleImport = (_path: string) => setIsNewProject(false)
+
+  if (isNewProject === null) {
+    return <div className="w-screen h-screen bg-[#0d0d1a]" />
+  }
 
   if (isNewProject) {
     return (

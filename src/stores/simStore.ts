@@ -118,7 +118,8 @@ export type SelectionMode = 'body' | 'face' | 'edge' | 'vertex' | null
 // ─── Point cloud types ────────────────────────────────────────────────────────
 
 export type PcColorMode =
-  | 'body' | 'delta_T' | 'T_max' | 'T_min' | 'face_tag'
+  | 'body'
+  | 'face_tag'
   | 'metal_fraction'
   | 'creep_energy'       // ΔW [MPa] from Anand creep solver (solder joints only)
   | 'displacement_mag'   // |u| [µm] free thermal expansion magnitude
@@ -126,10 +127,10 @@ export type PcColorMode =
 /** One PCB point-cloud node from the *PCB_POINT_CLOUD section of a .pcprep file.
  *  metal_fraction: 0 = pure FR4 dielectric, 1 = pure copper conductor. */
 export interface TraceNode {
-  x:              number
-  y:              number
-  z:              number
-  metal_fraction: number
+  x:             number
+  y:             number
+  z:             number
+  metalFraction: number
 }
 
 /** One node from _creep_contour.csv — displacement + creep energy per node. */
@@ -162,10 +163,30 @@ export interface JobState {
   message: string
 }
 
+// ─── Session management ───────────────────────────────────────────────────────
+
+export interface SessionDirs {
+  sessionId:    string
+  root:         string
+  modelsDir:    string
+  pcDir:        string
+  simBaseDir:   string
+}
+
+export interface SessionStatus {
+  modelGlb:    string | null
+  pcprep:       string | null
+  thermalCsv:  string | null
+  fatigueJson: string | null
+  creepPcres:  string | null
+}
+
 interface SimState {
   // ── Session ──
   sessionId:    string | null
+  sessionDirs:  SessionDirs | null
   setSessionId: (id: string | null) => void
+  setSessionDirs: (dirs: SessionDirs | null) => void
 
   // ── Import ──
   importedCvgPath: string | null
@@ -180,11 +201,13 @@ interface SimState {
   // ── Simulation cases ──
   simCases:     SimulationCase[]
   activeSimId:  string | null
+  activeResultSimId: string | null
 
   addSimCase:    (s: SimulationCase) => void
   updateSimCase: (id: string, patch: Partial<SimulationCase>) => void
   removeSimCase: (id: string) => void
   setActiveSimId:(id: string | null) => void
+  setActiveResultSimId: (id: string | null) => void
 
   // ── Selection mode ──
   selectionMode:    SelectionMode
@@ -219,9 +242,17 @@ interface SimState {
   // ── Material browser ──
   rpimConfig:    RpimConfig | null
   pcprepPath:    string | null
+  modelPath:     string | null
+  fatiguePath:   string | null
+  thermalCsvPath: string | null
+  creepPcresPath: string | null
 
   setRpimConfig: (cfg: RpimConfig | null) => void
   setPcprepPath: (p: string | null) => void
+  setModelPath:  (p: string | null) => void
+  setFatiguePath: (p: string | null) => void
+  setThermalCsvPath: (p: string | null) => void
+  setCreepPcresPath: (p: string | null) => void
 
   // ── Point cloud ──
   pcNodes:        ThermalNode[]
@@ -231,8 +262,7 @@ interface SimState {
   pcColorMode:    PcColorMode
   pcPointSize:    number
   pcLoading:      boolean
-  pcError:        string | null
-  pcThermalRange: { min: number; max: number; note: string } | null
+  pcError:        null
 
   setPcNodes:         (nodes: ThermalNode[]) => void
   setTraceNodes:      (nodes: TraceNode[]) => void
@@ -242,13 +272,18 @@ interface SimState {
   setPcPointSize:     (size: number) => void
   setPcLoading:       (v: boolean) => void
   setPcError:         (err: string | null) => void
-  setPcThermalRange:  (r: { min: number; max: number; note: string } | null) => void
+
+  // ── Global reset (File → New / Import starts fresh) ──
+
+  resetAll: () => void
 }
 
 export const useSimStore = create<SimState>((set) => ({
   // ── Session defaults ──
   sessionId:    null,
+  sessionDirs:  null,
   setSessionId: (id) => set({ sessionId: id }),
+  setSessionDirs: (dirs) => set({ sessionDirs: dirs }),
 
   // ── Import defaults ──
   importedCvgPath: null,
@@ -263,6 +298,7 @@ export const useSimStore = create<SimState>((set) => ({
   // ── Simulation defaults ──
   simCases:    [],
   activeSimId: null,
+  activeResultSimId: null,
 
   addSimCase:     (s)    => set((st) => ({ simCases: [...st.simCases, s] })),
   updateSimCase:  (id, patch) => set((st) => ({
@@ -270,6 +306,7 @@ export const useSimStore = create<SimState>((set) => ({
   })),
   removeSimCase:  (id)   => set((st) => ({ simCases: st.simCases.filter((c) => c.id !== id) })),
   setActiveSimId: (id)   => set({ activeSimId: id }),
+  setActiveResultSimId: (id) => set({ activeResultSimId: id }),
 
   // ── Selection mode defaults ──
   selectionMode:    null,
@@ -324,8 +361,16 @@ export const useSimStore = create<SimState>((set) => ({
   // ── Material browser defaults ──
   rpimConfig: null,
   pcprepPath: null,
+  modelPath: null,
+  fatiguePath: null,
+  thermalCsvPath: null,
+  creepPcresPath: null,
   setRpimConfig: (cfg) => set({ rpimConfig: cfg }),
   setPcprepPath: (p)   => set({ pcprepPath: p }),
+  setModelPath:  (p)   => set({ modelPath: p }),
+  setFatiguePath: (p)   => set({ fatiguePath: p }),
+  setThermalCsvPath: (p) => set({ thermalCsvPath: p }),
+  setCreepPcresPath: (p) => set({ creepPcresPath: p }),
 
   // ── Point cloud defaults ──
   pcNodes:        [],
@@ -336,7 +381,6 @@ export const useSimStore = create<SimState>((set) => ({
   pcPointSize:    10,
   pcLoading:      false,
   pcError:        null,
-  pcThermalRange: null,
 
   setPcNodes:        (nodes) => set({ pcNodes: nodes, pcLoading: false, pcError: null }),
   setTraceNodes:     (nodes) => set({ traceNodes: nodes }),
@@ -346,5 +390,4 @@ export const useSimStore = create<SimState>((set) => ({
   setPcPointSize:    (size)  => set({ pcPointSize: size }),
   setPcLoading:      (v)     => set({ pcLoading: v }),
   setPcError:        (err)   => set({ pcError: err, pcLoading: false }),
-  setPcThermalRange: (r)     => set({ pcThermalRange: r }),
 }))

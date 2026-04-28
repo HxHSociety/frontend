@@ -101,7 +101,7 @@ function TraceMapCanvas({ nodes }: { nodes: TraceNode[] }) {
     for (const n of nodes) {
       const px = pad + (n.x - xMin) * scale
       const py = H - pad - (n.y - yMin) * scale
-      const mf = Math.max(0, Math.min(1, n.metal_fraction))
+      const mf = Math.max(0, Math.min(1, n.metalFraction))
       const r  = Math.round(251 * mf + 30  * (1 - mf))
       const g  = Math.round(146 * mf + 40  * (1 - mf))
       const b  = Math.round( 12 * mf + 80  * (1 - mf))

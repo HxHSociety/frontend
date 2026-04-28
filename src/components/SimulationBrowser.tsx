@@ -59,9 +59,9 @@ function TempChart({ profile, width = 280, height = 120 }: {
   const iw  = width  - pad.l - pad.r
   const ih  = height - pad.t - pad.b
 
-  const tMax = Math.max(...profile.map(p => p.time_min))
-  const yMin = Math.min(...profile.map(p => p.temp_c))
-  const yMax = Math.max(...profile.map(p => p.temp_c))
+  const tMax = profile.reduce((m, p) => Math.max(m, p.time_min), -Infinity)
+  const yMin = profile.reduce((m, p) => Math.min(m, p.temp_c), Infinity)
+  const yMax = profile.reduce((m, p) => Math.max(m, p.temp_c), -Infinity)
   const yRange = yMax - yMin || 1
 
   const px = (t: number) => pad.l + (t / tMax) * iw
@@ -469,32 +469,36 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
 
   // Called after every successful solve to populate the store with creep + fatigue data.
   async function loadResults(resultPath: string, creepPcresPath: string) {
+    console.log('[loadResults] Loading:', { resultPath, creepPcresPath })
     // Load fatigue JSON → FatiguePanel + risk pill counts in toolbar
     try {
       const jsonStr = await invoke<string>('read_json_file', { path: resultPath })
-      setFatigueData(JSON.parse(jsonStr) as FatigueData)
+      const data = JSON.parse(jsonStr) as FatigueData
+      console.log('[loadResults] Fatigue data loaded summary:', data.summary)
+      setFatigueData(data)
     } catch (e) {
-      console.warn('Could not load fatigue JSON:', e)
+      console.error('[loadResults] Could not load fatigue JSON:', e)
     }
 
-    // Load solder-only creep nodes from pcres → ΔW and displacement contour
+    // Load all nodes from pcres → ΔW and displacement contour
     try {
-      type CreepRec = { type: 'Creep'; node_id: number; body_name: string
+      type CreepRec = { type: 'creep'; nodeId: number; bodyName: string
                         x: number; y: number; z: number
-                        ux_um: number; uy_um: number; uz_um: number
-                        mag_um: number; dw_mpa: number }
-      const recs = await invoke<CreepRec[]>('read_pcres_solder', { path: creepPcresPath })
+                        uxUm: number; uyUm: number; uzUm: number
+                        magUm: number; dwMpa: number }
+      const recs = await invoke<CreepRec[]>('read_pcres', { path: creepPcresPath })
+      console.log(`[loadResults] Creep nodes loaded: ${recs.length}`)
       const nodes: CreepNode[] = recs.map((r) => ({
-        node_id: r.node_id, body_name: r.body_name,
+        node_id: r.nodeId, body_name: r.bodyName,
         x: r.x, y: r.y, z: r.z,
-        ux_um: r.ux_um, uy_um: r.uy_um, uz_um: r.uz_um,
-        mag_um: r.mag_um, dw_mpa: r.dw_mpa,
+        ux_um: r.uxUm, uy_um: r.uyUm, uz_um: r.uzUm,
+        mag_um: r.magUm, dw_mpa: r.dwMpa,
       }))
       setCreepNodes(nodes)
-      setPcColorMode('creep_energy')
+      setPcColorMode('displacement_mag')
       setPcVisible(true)
     } catch (e) {
-      console.warn('Could not load creep pcres:', e)
+      console.error('[loadResults] Could not load creep pcres:', e)
     }
   }
 
@@ -537,6 +541,7 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
         // Derive creep pcres path from same folder
         const creepPcresPath = resultPath.replace('_solder_fatigue.json', '_creep.pcres')
         updateSimCase(sim.id, { status: 'done', resultPath, creepPcresPath })
+        useSimStore.getState().setActiveResultSimId(sim.id)
         setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
         void loadResults(resultPath, creepPcresPath)
 
@@ -544,15 +549,13 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
         // ── No pcprep yet — auto-generate point cloud then solve ────────────────
         setJobState({ status: 'running', message: `Auto-generating point cloud for "${sim.name}"…` })
 
-        // run_solver_auto returns { fatigue_path, pcprep_path } in newer builds;
-        // older builds returned a plain String path — handle both shapes.
-        const raw = await invoke<{ fatigue_path: string; pcprep_path: string } | string>('run_solver_auto', {
+        const result = await invoke<{ fatiguePath: string; pcprepPath: string }>('run_solver_auto', {
           cvgPath: importedCvgPath,
           sessionId: sid,
           simName,
         })
-        const fatiguePath = typeof raw === 'string' ? raw : raw.fatigue_path
-        const pcprepPath  = typeof raw === 'string' ? undefined : raw.pcprep_path
+        const fatiguePath = result.fatiguePath
+        const pcprepPath  = result.pcprepPath
 
         const creepPcresPath = fatiguePath.replace('_solder_fatigue.json', '_creep.pcres')
         updateSimCase(sim.id, {
@@ -561,6 +564,7 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
           creepPcresPath,
           ...(pcprepPath ? { pcprepPath } : {}),
         })
+        useSimStore.getState().setActiveResultSimId(sim.id)
         setJobState({ status: 'done', message: `"${sim.name}" solved → ${fatiguePath}` })
         void loadResults(fatiguePath, creepPcresPath)
 

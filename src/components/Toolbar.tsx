@@ -49,19 +49,6 @@ const SEL_MODES: { mode: SelectionMode; label: string; tip: string; icon: React.
 const PC_MODE_TIPS: Record<PcColorMode, string> = {
   body:
     'Body — unique hue per component body name (for spatial identification).',
-  delta_T:
-    'ΔT — temperature swing at each node: T_max − T_min (°C). ' +
-    'This is the primary thermal driver of solder fatigue. ' +
-    'Higher ΔT → more viscoplastic strain → shorter joint life. ' +
-    'Blue = low swing, Red = high swing.',
-  T_max:
-    'T max — peak temperature at each node during the hot dwell (+125 °C chamber for TC-B). ' +
-    'Components with poor thermal conduction run hotter than the prescribed BC. ' +
-    'Blue = cooler, Red = hotter.',
-  T_min:
-    'T min — minimum temperature at each node during the cold dwell (−55 °C chamber for TC-B). ' +
-    'Interior nodes thermally lag the chamber; they never reach as cold as the PCB surface. ' +
-    'Blue = coldest, Red = warmest.',
   face_tag:
     'Face — surface classification of each solver node: ' +
     'Grey=Volume interior, Blue=Top surface, Orange=Bottom surface, ' +
@@ -80,7 +67,8 @@ const PC_MODE_TIPS: Record<PcColorMode, string> = {
     'Captures CTE mismatch deformation. Load _creep_contour.csv to enable.',
 }
 
-const BASE_PC_MODES: PcColorMode[] = ['body', 'delta_T', 'T_max', 'T_min', 'face_tag']
+const BASE_PC_MODES: PcColorMode[] = ['body', 'face_tag']
+
 
 export default function Toolbar() {
   const {
@@ -111,9 +99,13 @@ export default function Toolbar() {
   const solderDeltaTRange = (() => {
     const joints = fatigueData?.top10_most_critical ?? []
     if (joints.length === 0) return null
-    const vals = joints.map((j) => j.delta_T_c)
-    const min = Math.min(...vals)
-    const max = Math.max(...vals)
+    let min = Infinity
+    let max = -Infinity
+    for (let i = 0; i < joints.length; i++) {
+      const v = joints[i].delta_T_c
+      if (v < min) min = v
+      if (v > max) max = v
+    }
     return { min, max, uniform: max - min < 0.5 }
   })()
 

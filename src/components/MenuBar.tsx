@@ -23,6 +23,10 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   const setJobState     = useSimStore((s) => s.setJobState)
   const setRpimConfig   = useSimStore((s) => s.setRpimConfig)
   const setPcprepPath   = useSimStore((s) => s.setPcprepPath)
+  const setTraceNodes  = useSimStore((s) => s.setTraceNodes)
+  const setPcVisible   = useSimStore((s) => s.setPcVisible)
+  const setPcColorMode = useSimStore((s) => s.setPcColorMode)
+  const setThermalCsvPath = useSimStore((s) => s.setThermalCsvPath)
 
   // ── menu routing ─────────────────────────────────────────────
   function handleMenuClick(menu: string) {
@@ -59,6 +63,11 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
     return invoke as (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
   }
 
+  const setFatiguePath   = useSimStore((s) => s.setFatiguePath)
+  const setModelPath     = useSimStore((s) => s.setModelPath)
+
+  // ... (rest of the store selectors)
+
   async function handleImport() {
     try {
       setJobState({ status: 'running', message: 'Opening file picker…' })
@@ -78,17 +87,27 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
       // assignments from the new model's mesh names after load.
       setRpimConfig(null)
       setPcprepPath(null)
+      setModelPath(null)
+      setFatiguePath(null)
+      setThermalCsvPath(null)
 
       // Create a new session if one doesn't exist yet for this project.
       let sid = sessionId
       if (!sid) {
-        const dirs = await tauriInvoke('new_session') as { session_id: string }
-        sid = dirs.session_id
+        const dirs = await tauriInvoke('new_session') as { sessionId: string }
+        sid = dirs.sessionId
         setSessionId(sid)
       }
 
       setJobState({ status: 'running', message: `Converting ${name} → model.glb…` })
-      await tauriInvoke('run_import', { cvgPath: selectedPath, sessionId: sid })
+      const glbPath = await tauriInvoke('run_import', { cvgPath: selectedPath, sessionId: sid }) as string
+      setModelPath(glbPath)
+
+      // Verify the file was actually written and is accessible before switching UI state
+      const exists = await tauriInvoke('check_model_exists', { sessionId: sid }) as boolean
+      if (!exists) {
+        throw new Error('GLB conversion finished but model.glb is missing from session folder.')
+      }
 
       // Switch to main viewer only after GLB is ready.
       onImport(selectedPath)
@@ -117,8 +136,8 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
     // Ensure a session exists (it should — import creates it, but guard anyway).
     let sid = sessionId
     if (!sid) {
-      const dirs = await tauriInvoke('new_session') as { session_id: string }
-      sid = dirs.session_id
+      const dirs = await tauriInvoke('new_session') as { sessionId: string }
+      sid = dirs.sessionId
       setSessionId(sid)
     }
 
@@ -127,14 +146,28 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
 
       const result = await tauriInvoke('run_generate_pc', {
         cvgPath: importedCvgPath, configJson, sessionId: sid,
-      }) as { pcprep_path: string; config_path: string; materials_path: string }
+      }) as { pcprepPath: string; configPath: string; materialsPath: string }
 
       // Store pcprep path for trace map in Material Browser
-      setPcprepPath(result.pcprep_path)
+      setPcprepPath(result.pcprepPath)
+
+      // Load trace nodes into global store immediately so they appear in 3D
+      try {
+        const traceNodes = await tauriInvoke('read_trace_map', { pcprepPath: result.pcprepPath }) as any[]
+        setTraceNodes(traceNodes)
+        setPcColorMode('metal_fraction')
+        setPcVisible(true)
+      } catch (e) {
+        console.warn('Could not auto-load trace nodes:', e)
+      }
+
+      // Thermal summary CSV follows the same stem
+      const thermalCsv = result.pcprepPath.replace('.pcprep', '_thermal_summary.csv')
+      setThermalCsvPath(thermalCsv)
 
       // Load and parse the body→material config written by rpim_pc
       try {
-        const configStr = await tauriInvoke('read_json_file', { path: result.config_path }) as string
+        const configStr = await tauriInvoke('read_json_file', { path: result.configPath }) as string
         const rpimCfg = JSON.parse(configStr) as RpimConfig
         setRpimConfig(rpimCfg)
       } catch {

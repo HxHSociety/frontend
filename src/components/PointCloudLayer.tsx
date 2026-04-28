@@ -11,9 +11,6 @@
  *
  * Color modes:
  *   body     — unique hue per body_name (djb2 hash)
- *   delta_T  — smart-range blue→red ramp (excludes Dirichlet BC nodes)
- *   T_max    — smart-range blue→red ramp
- *   T_min    — smart-range blue→red ramp
  *   face_tag — fixed palette: V=grey, S_top=blue, S_bot=orange, side=green, E=purple
  *
  * Smart range: PCB S_top/S_bot nodes are Dirichlet-prescribed (always span
@@ -25,16 +22,10 @@
 import { useRef, useEffect, useMemo } from 'react'
 import * as THREE from 'three'
 import { useSimStore } from '../stores/simStore'
-import { smartNodeRange, bodyHue } from '../utils/parseThermalCsv'
+import { bodyHue } from '../utils/parseThermalCsv'
 import type { ThermalNode, TraceNode, CreepNode, PcColorMode } from '../stores/simStore'
 
 // ─── Colour helpers ───────────────────────────────────────────────────────────
-
-/** Blue (cold) → red (hot) thermal ramp using HSL. */
-function thermalRamp(value: number, min: number, max: number, out: THREE.Color) {
-  const t = max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0.5
-  out.setHSL((1 - t) * 0.667, 1.0, 0.5)
-}
 
 const FACE_PALETTE: Record<string, THREE.Color> = {
   V:     new THREE.Color(0xffffff),   // white  — interior volume
@@ -58,7 +49,6 @@ function faceColor(tag: string, out: THREE.Color) {
 function buildColors(
   nodes:  ThermalNode[],
   mode:   PcColorMode,
-  rng:    { min: number; max: number },
 ): Float32Array {
   const colors = new Float32Array(nodes.length * 3)
   const c      = new THREE.Color()
@@ -69,9 +59,6 @@ function buildColors(
       case 'body':     c.setHSL(bodyHue(n.body_name), 0.72, 0.55);
                        if (n.body_name.startsWith('PCB_')) c.setHex(0xffffff);
                        break
-      case 'delta_T':  thermalRamp(n.delta_T_c, rng.min, rng.max, c);    break
-      case 'T_max':    thermalRamp(n.T_max_c,   rng.min, rng.max, c);    break
-      case 'T_min':    thermalRamp(n.T_min_c,   rng.min, rng.max, c);    break
       case 'face_tag': faceColor(n.face_tag, c);                          break
       default:         c.setHex(0xaaaaaa);                                break
     }
@@ -82,11 +69,12 @@ function buildColors(
   return colors
 }
 
+
 /** Build metal-fraction colours: blue (FR4, mf=0) → red (copper, mf=1). */
 function buildMetalColors(nodes: TraceNode[]): Float32Array {
   const colors = new Float32Array(nodes.length * 3)
   for (let i = 0; i < nodes.length; i++) {
-    const mf = Math.max(0, Math.min(1, nodes[i].metal_fraction))
+    const mf = Math.max(0, Math.min(1, nodes[i].metalFraction))
     colors[i * 3]     = mf        // R: 0 → 1
     colors[i * 3 + 1] = 0         // G: always 0
     colors[i * 3 + 2] = 1 - mf   // B: 1 → 0
@@ -121,9 +109,24 @@ function buildDispColors(nodes: CreepNode[]): { colors: Float32Array; max: numbe
  */
 function buildCreepColors(nodes: CreepNode[]): { colors: Float32Array; min: number; max: number } {
   // Range over non-zero ΔW only
-  const dwVals = nodes.map((n) => n.dw_mpa).filter((v) => v > 1e-11)
-  const minDw = dwVals.length > 0 ? Math.min(...dwVals) : 0
-  const maxDw = dwVals.length > 0 ? Math.max(...dwVals) : 1
+  let minDw = Infinity
+  let maxDw = -Infinity
+  let found = false
+
+  for (let i = 0; i < nodes.length; i++) {
+    const v = nodes[i].dw_mpa
+    if (v > 1e-11) {
+      if (v < minDw) minDw = v
+      if (v > maxDw) maxDw = v
+      found = true
+    }
+  }
+
+  if (!found) {
+    minDw = 0
+    maxDw = 1
+  }
+
   const colors = new Float32Array(nodes.length * 3)
   const c = new THREE.Color()
   for (let i = 0; i < nodes.length; i++) {
@@ -148,7 +151,6 @@ function buildCreepColors(nodes: CreepNode[]): { colors: Float32Array; min: numb
 export default function PointCloudLayer() {
   const {
     pcNodes, traceNodes, creepNodes, pcVisible, pcColorMode, pcPointSize,
-    setPcThermalRange,
   } = useSimStore()
 
   const geoRef    = useRef<THREE.BufferGeometry>(null)
@@ -156,28 +158,6 @@ export default function PointCloudLayer() {
 
   const isMetalMode = pcColorMode === 'metal_fraction'
   const isCreepMode = pcColorMode === 'creep_energy' || pcColorMode === 'displacement_mag'
-
-  // ── Thermal range (only used for non-metal, non-creep thermal modes) ─────
-  const thermalRange = useMemo(() => {
-    if (isMetalMode || isCreepMode || pcNodes.length === 0 ||
-        pcColorMode === 'body' || pcColorMode === 'face_tag') {
-      return { min: 0, max: 1, note: '' }
-    }
-    const field =
-      pcColorMode === 'delta_T' ? 'delta_T_c' :
-      pcColorMode === 'T_max'   ? 'T_max_c'   : 'T_min_c'
-    return smartNodeRange(pcNodes, field)
-  }, [pcNodes, pcColorMode, isMetalMode, isCreepMode])
-
-  // Publish range to Toolbar legend
-  useEffect(() => {
-    if (!isMetalMode && !isCreepMode &&
-        pcColorMode !== 'body' && pcColorMode !== 'face_tag') {
-      setPcThermalRange(thermalRange)
-    } else {
-      setPcThermalRange(null)
-    }
-  }, [thermalRange, pcColorMode, isMetalMode, isCreepMode, setPcThermalRange])
 
   // ── Active node set ───────────────────────────────────────────────────────
   const renderNodes = useMemo<ThermalNode[]>(() => pcNodes, [pcNodes])
@@ -232,11 +212,11 @@ export default function PointCloudLayer() {
     } else if (pcColorMode === 'creep_energy') {
       colors = buildCreepColors(creepNodes).colors
     } else {
-      colors = buildColors(renderNodes, pcColorMode, thermalRange)
+      colors = buildColors(renderNodes, pcColorMode)
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     geo.attributes.color.needsUpdate = true
-  }, [isMetalMode, isCreepMode, traceNodes, creepNodes, renderNodes, pcColorMode, thermalRange])
+  }, [isMetalMode, isCreepMode, traceNodes, creepNodes, renderNodes, pcColorMode])
 
   // ── Visibility ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -268,11 +248,9 @@ export default function PointCloudLayer() {
 
 export const PC_COLOR_MODE_LABELS: Record<PcColorMode, string> = {
   body:             'Body',
-  delta_T:          'ΔT',
-  T_max:            'T max',
-  T_min:            'T min',
   face_tag:         'Face',
   metal_fraction:   'Metal',
   creep_energy:     'ΔW',
   displacement_mag: 'Disp',
 }
+

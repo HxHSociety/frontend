@@ -2,6 +2,7 @@ import { Canvas, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, useGLTF, Environment, GizmoHelper, GizmoViewport, Html } from '@react-three/drei'
 import { Suspense, useEffect, useRef, useMemo } from 'react'
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import * as THREE from 'three'
 import {
   useSimStore,
@@ -40,7 +41,9 @@ function leafNode(mesh: THREE.Mesh, ...prefixes: string[]): AssemblyNode {
 // ─── PCB model ────────────────────────────────────────────────────────────────
 
 function PcbModel() {
-  const { scene, nodes } = useGLTF('/model.glb')
+  const modelPath = useSimStore((s) => s.modelPath)
+  const url = useMemo(() => modelPath ? convertFileSrc(modelPath) : '/model.glb', [modelPath])
+  const { scene, nodes } = useGLTF(url)
   const { camera, controls } = useThree()
 
   const {
@@ -309,8 +312,14 @@ function SolderJoints({ joints }: { joints: JointResult[] }) {
 
   const { tMin, tMax } = useMemo(() => {
     if (joints.length === 0) return { tMin: 0, tMax: 1 }
-    const vals = joints.map((j) => j.delta_T_c)
-    return { tMin: Math.min(...vals), tMax: Math.max(...vals) }
+    let min = Infinity
+    let max = -Infinity
+    for (let i = 0; i < joints.length; i++) {
+      const v = joints[i].delta_T_c
+      if (v < min) min = v
+      if (v > max) max = v
+    }
+    return { tMin: min, tMax: max }
   }, [joints])
 
   useEffect(() => {
@@ -445,38 +454,90 @@ function ArrowMarker({ joint }: { joint: JointResult }) {
 // ─── Data loaders ─────────────────────────────────────────────────────────────
 
 function FatigueLoader() {
-  const { setFatigueData, setLoading, setError } = useSimStore()
+  const { setFatigueData, setLoading, setError, fatiguePath } = useSimStore()
 
   useEffect(() => {
+    if (!fatiguePath) {
+      // Fallback for dev mode if no AppData path is set
+      setLoading(true)
+      fetch('/solder_fatigue.json')
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status} — solder_fatigue.json not found`)
+          return r.json() as Promise<FatigueData>
+        })
+        .then(setFatigueData)
+        .catch((e: Error) => setError(e.message))
+      return
+    }
+
     setLoading(true)
-    fetch('/solder_fatigue.json')
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} — solder_fatigue.json not found`)
-        return r.json() as Promise<FatigueData>
+    invoke<string>('read_json_file', { path: fatiguePath })
+      .then((jsonStr) => {
+        setFatigueData(JSON.parse(jsonStr) as FatigueData)
       })
-      .then(setFatigueData)
       .catch((e: Error) => setError(e.message))
-  }, [setFatigueData, setLoading, setError])
+  }, [fatiguePath, setFatigueData, setLoading, setError])
 
   return null
 }
 
 function ThermalCsvLoader() {
-  const { setPcNodes, setPcLoading, setPcError } = useSimStore()
+  const { setPcNodes, setPcLoading, setPcError, thermalCsvPath } = useSimStore()
 
   useEffect(() => {
+    if (!thermalCsvPath) {
+      // Fallback for dev mode if no AppData path is set
+      setPcLoading(true)
+      fetch('/thermal_summary.csv')
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status} — thermal_summary.csv not found in public/`)
+          return r.text()
+        })
+        .then((text) => {
+          const nodes = parseThermalCsv(text)
+          setPcNodes(nodes)
+        })
+        .catch((e: Error) => setPcError(e.message))
+      return
+    }
+
     setPcLoading(true)
-    fetch('/thermal_summary.csv')
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} — thermal_summary.csv not found in public/`)
-        return r.text()
-      })
+    invoke<string>('read_json_file', { path: thermalCsvPath })
       .then((text) => {
         const nodes = parseThermalCsv(text)
         setPcNodes(nodes)
       })
       .catch((e: Error) => setPcError(e.message))
-  }, [setPcNodes, setPcLoading, setPcError])
+  }, [thermalCsvPath, setPcNodes, setPcLoading, setPcError])
+
+  return null
+}
+
+function CreepLoader() {
+  const { setCreepNodes, creepPcresPath, setPcColorMode, setPcVisible } = useSimStore()
+
+  useEffect(() => {
+    if (!creepPcresPath) return
+
+    type CreepRec = { type: 'Creep'; node_id: number; body_name: string
+                      x: number; y: number; z: number
+                      ux_um: number; uy_um: number; uz_um: number
+                      mag_um: number; dw_mpa: number }
+
+    invoke<CreepRec[]>('read_pcres', { path: creepPcresPath })
+      .then((recs) => {
+        const nodes = recs.map((r) => ({
+          node_id: r.node_id, body_name: r.body_name,
+          x: r.x, y: r.y, z: r.z,
+          ux_um: r.ux_um, uy_um: r.uy_um, uz_um: r.uz_um,
+          mag_um: r.mag_um, dw_mpa: r.dw_mpa,
+        }))
+        setCreepNodes(nodes)
+        setPcColorMode('displacement_mag')
+        setPcVisible(true)
+      })
+      .catch((e) => console.warn('Could not load creep pcres on startup:', e))
+  }, [creepPcresPath, setCreepNodes, setPcColorMode, setPcVisible])
 
   return null
 }
@@ -528,6 +589,7 @@ export default function Viewer3D() {
     <div className="flex-1 relative">
       <FatigueLoader />
       <ThermalCsvLoader />
+      <CreepLoader />
       <Canvas
         camera={{ position: [0, 50, 100], fov: 45, near: 0.1, far: 10000 }}
         onPointerMissed={() => { setSelectedJoint(null); selectMesh(null) }}
