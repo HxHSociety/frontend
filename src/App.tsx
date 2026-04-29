@@ -133,8 +133,9 @@ export default function App() {
   // the full viewport is dedicated to the 3D model + point cloud.
   // NOTE: must be called here (before any conditional return) to comply with
   // the Rules of Hooks — hooks cannot be called after an early return.
+  // Results panel only appears when solver output is available
   const hasResults = useSimStore(
-    (s) => s.fatigueData !== null || s.creepNodes.length > 0 || s.pcNodes.length > 0
+    (s) => s.fatigueData !== null || s.creepNodes.length > 0
   )
 
   const handleNew    = () => setIsNewProject(true)

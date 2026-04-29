@@ -17,16 +17,12 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
 
   const importedCvgPath = useSimStore((s) => s.importedCvgPath)
   const importedCvgName = useSimStore((s) => s.importedCvgName)
-  const sessionId       = useSimStore((s) => s.sessionId)
-  const setSessionId    = useSimStore((s) => s.setSessionId)
   const setImportedCvg  = useSimStore((s) => s.setImportedCvg)
   const setJobState     = useSimStore((s) => s.setJobState)
-  const setRpimConfig   = useSimStore((s) => s.setRpimConfig)
-  const setPcprepPath   = useSimStore((s) => s.setPcprepPath)
-  const setTraceNodes  = useSimStore((s) => s.setTraceNodes)
-  const setPcVisible   = useSimStore((s) => s.setPcVisible)
-  const setPcColorMode = useSimStore((s) => s.setPcColorMode)
-  const setThermalCsvPath = useSimStore((s) => s.setThermalCsvPath)
+  const setTraceNodes   = useSimStore((s) => s.setTraceNodes)
+  const setPcVisible    = useSimStore((s) => s.setPcVisible)
+  const setPcColorMode  = useSimStore((s) => s.setPcColorMode)
+  const resetAll        = useSimStore((s) => s.resetAll)
 
   // ── menu routing ─────────────────────────────────────────────
   function handleMenuClick(menu: string) {
@@ -45,8 +41,8 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   }
 
   function handleNew() {
-    // Reset session so the next import creates a fresh folder.
-    setSessionId(null)
+    // Wipe all state — next import will create a fresh session
+    resetAll()
     onNew()
   }
 
@@ -63,16 +59,10 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
     return invoke as (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
   }
 
-  const setFatiguePath   = useSimStore((s) => s.setFatiguePath)
-  const setModelPath     = useSimStore((s) => s.setModelPath)
-
-  // ... (rest of the store selectors)
-
   async function handleImport() {
+    const tauriInvoke = getTauriInvoke()
     try {
       setJobState({ status: 'running', message: 'Opening file picker…' })
-
-      const tauriInvoke = getTauriInvoke()
 
       const selectedPath = await tauriInvoke('pick_file') as string | null
       if (!selectedPath) {
@@ -80,36 +70,22 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
         return
       }
 
+      // Wipe all previous session state — every import is a fresh start
+      resetAll()
+
       const name = selectedPath.replace(/^.*[\\/]/, '')
       setImportedCvg(selectedPath, name)
 
-      // Clear previous material state so Viewer3D regenerates default
-      // assignments from the new model's mesh names after load.
-      setRpimConfig(null)
-      setPcprepPath(null)
-      setModelPath(null)
-      setFatiguePath(null)
-      setThermalCsvPath(null)
-
-      // Create a new session if one doesn't exist yet for this project.
-      let sid = sessionId
-      if (!sid) {
-        const dirs = await tauriInvoke('new_session') as { sessionId: string }
-        sid = dirs.sessionId
-        setSessionId(sid)
-      }
+      // Always create a new session for each import
+      const dirs = await tauriInvoke('new_session') as { sessionId: string }
+      const sid  = dirs.sessionId
+      useSimStore.getState().setSessionId(sid)
 
       setJobState({ status: 'running', message: `Converting ${name} → model.glb…` })
       const glbPath = await tauriInvoke('run_import', { cvgPath: selectedPath, sessionId: sid }) as string
-      setModelPath(glbPath)
+      useSimStore.getState().setModelPath(glbPath)
 
-      // Verify the file was actually written and is accessible before switching UI state
-      const exists = await tauriInvoke('check_model_exists', { sessionId: sid }) as boolean
-      if (!exists) {
-        throw new Error('GLB conversion finished but model.glb is missing from session folder.')
-      }
-
-      // Switch to main viewer only after GLB is ready.
+      // Switch to main viewer only after GLB is ready
       onImport(selectedPath)
       setJobState({ status: 'done', message: `Imported: ${name}` })
     } catch (err) {
@@ -129,29 +105,30 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
 
   // Called by the dialog when the user clicks "Generate"
   async function handleGenerate(configJson: string) {
-    if (!importedCvgPath) return
+    const store = useSimStore.getState()
+    if (!store.importedCvgPath) return
 
     const tauriInvoke = getTauriInvoke()
 
-    // Ensure a session exists (it should — import creates it, but guard anyway).
-    let sid = sessionId
+    // Ensure a session exists (import always creates one, but guard anyway)
+    let sid = store.sessionId
     if (!sid) {
       const dirs = await tauriInvoke('new_session') as { sessionId: string }
       sid = dirs.sessionId
-      setSessionId(sid)
+      store.setSessionId(sid)
     }
 
     try {
       setJobState({ status: 'running', message: 'Generating point cloud…' })
 
       const result = await tauriInvoke('run_generate_pc', {
-        cvgPath: importedCvgPath, configJson, sessionId: sid,
+        cvgPath: store.importedCvgPath, configJson, sessionId: sid,
       }) as { pcprepPath: string; configPath: string; materialsPath: string }
 
-      // Store pcprep path for trace map in Material Browser
-      setPcprepPath(result.pcprepPath)
+      // Store pcprep path for Material Browser
+      store.setPcprepPath(result.pcprepPath)
 
-      // Load trace nodes into global store immediately so they appear in 3D
+      // Load trace nodes immediately → metal-fraction contour in 3D viewer
       try {
         const traceNodes = await tauriInvoke('read_trace_map', { pcprepPath: result.pcprepPath }) as any[]
         setTraceNodes(traceNodes)
@@ -161,20 +138,18 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
         console.warn('Could not auto-load trace nodes:', e)
       }
 
-      // Thermal summary CSV follows the same stem
-      const thermalCsv = result.pcprepPath.replace('.pcprep', '_thermal_summary.csv')
-      setThermalCsvPath(thermalCsv)
+      // Store thermal CSV path (used by ThermalCsvLoader if thermal analysis was run)
+      store.setThermalCsvPath(result.pcprepPath.replace('.pcprep', '_thermal_summary.csv'))
 
-      // Load and parse the body→material config written by rpim_pc
+      // Load body→material config written by rpim_pc
       try {
         const configStr = await tauriInvoke('read_json_file', { path: result.configPath }) as string
-        const rpimCfg = JSON.parse(configStr) as RpimConfig
-        setRpimConfig(rpimCfg)
+        store.setRpimConfig(JSON.parse(configStr) as RpimConfig)
       } catch {
         // config not available yet — non-fatal
       }
 
-      setJobState({ status: 'done', message: `Point cloud ready` })
+      setJobState({ status: 'done', message: 'Point cloud ready' })
     } catch (err) {
       setJobState({ status: 'error', message: String(err) })
     }

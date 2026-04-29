@@ -215,20 +215,22 @@ function CreepTab() {
         const jsonStr = await invoke<string>('read_json_file', { path: activeSim.resultPath })
         setFatigueData(JSON.parse(jsonStr) as FatigueData)
 
-        // 2. Creep Nodes
+        // 2. Creep Nodes — PcresRecord uses rename_all = "camelCase"
         type CreepRec = {
-          type: 'Creep'; node_id: number; body_name: string
+          type: 'creep'; nodeId: number; bodyName: string
           x: number; y: number; z: number
-          ux_um: number; uy_um: number; uz_um: number
-          mag_um: number; dw_mpa: number
+          uxUm: number; uyUm: number; uzUm: number
+          magUm: number; dwMpa: number
         }
         const recs = await invoke<CreepRec[]>('read_pcres', { path: activeSim.creepPcresPath })
-        const nodes: CreepNode[] = recs.map((r) => ({
-          node_id: r.node_id, body_name: r.body_name,
-          x: r.x, y: r.y, z: r.z,
-          ux_um: r.ux_um, uy_um: r.uy_um, uz_um: r.uz_um,
-          mag_um: r.mag_um, dw_mpa: r.dw_mpa,
-        }))
+        const nodes: CreepNode[] = recs
+          .filter((r): r is CreepRec => (r as any).type === 'creep')
+          .map((r) => ({
+            node_id: r.nodeId, body_name: r.bodyName,
+            x: r.x, y: r.y, z: r.z,
+            ux_um: r.uxUm, uy_um: r.uyUm, uz_um: r.uzUm,
+            mag_um: r.magUm, dw_mpa: r.dwMpa,
+          }))
         setCreepNodes(nodes)
         setPcColorMode('displacement_mag')
         setPcVisible(true)

@@ -262,7 +262,7 @@ interface SimState {
   pcColorMode:    PcColorMode
   pcPointSize:    number
   pcLoading:      boolean
-  pcError:        null
+  pcError:        string | null
 
   setPcNodes:         (nodes: ThermalNode[]) => void
   setTraceNodes:      (nodes: TraceNode[]) => void
@@ -390,4 +390,41 @@ export const useSimStore = create<SimState>((set) => ({
   setPcPointSize:    (size)  => set({ pcPointSize: size }),
   setPcLoading:      (v)     => set({ pcLoading: v }),
   setPcError:        (err)   => set({ pcError: err, pcLoading: false }),
+
+  // ── Global reset ─────────────────────────────────────────────────────────────
+  resetAll: () => set({
+    sessionId:         null,
+    sessionDirs:       null,
+    importedCvgPath:   null,
+    importedCvgName:   null,
+    pcSettings:        DEFAULT_PC_SETTINGS,
+    jobState:          { status: 'idle', message: '' },
+    simCases:          [],
+    activeSimId:       null,
+    activeResultSimId: null,
+    selectionMode:     null,
+    fatigueData:       null,
+    selectedJoint:     null,
+    colorMode:         'risk',
+    isLoading:         false,
+    error:             null,
+    assemblyTree:      null,
+    hiddenMeshes:      new Set<string>(),
+    selectedMeshId:    null,
+    isolatedMeshNames: [],
+    rpimConfig:        null,
+    pcprepPath:        null,
+    modelPath:         null,
+    fatiguePath:       null,
+    thermalCsvPath:    null,
+    creepPcresPath:    null,
+    pcNodes:           [],
+    traceNodes:        [],
+    creepNodes:        [],
+    pcVisible:         false,
+    pcColorMode:       'body',
+    pcPointSize:       10,
+    pcLoading:         false,
+    pcError:           null,
+  }),
 }))

@@ -453,60 +453,30 @@ function ArrowMarker({ joint }: { joint: JointResult }) {
 
 // ─── Data loaders ─────────────────────────────────────────────────────────────
 
+// FatigueLoader: reads fatiguePath from store on startup (set by App.tsx session restore)
 function FatigueLoader() {
   const { setFatigueData, setLoading, setError, fatiguePath } = useSimStore()
 
   useEffect(() => {
-    if (!fatiguePath) {
-      // Fallback for dev mode if no AppData path is set
-      setLoading(true)
-      fetch('/solder_fatigue.json')
-        .then((r) => {
-          if (!r.ok) throw new Error(`HTTP ${r.status} — solder_fatigue.json not found`)
-          return r.json() as Promise<FatigueData>
-        })
-        .then(setFatigueData)
-        .catch((e: Error) => setError(e.message))
-      return
-    }
-
+    if (!fatiguePath) return   // no path = no stale data loaded
     setLoading(true)
     invoke<string>('read_json_file', { path: fatiguePath })
-      .then((jsonStr) => {
-        setFatigueData(JSON.parse(jsonStr) as FatigueData)
-      })
+      .then((jsonStr) => setFatigueData(JSON.parse(jsonStr) as FatigueData))
       .catch((e: Error) => setError(e.message))
   }, [fatiguePath, setFatigueData, setLoading, setError])
 
   return null
 }
 
+// ThermalCsvLoader: loads thermal CSV if explicitly available (thermal analysis results)
 function ThermalCsvLoader() {
   const { setPcNodes, setPcLoading, setPcError, thermalCsvPath } = useSimStore()
 
   useEffect(() => {
-    if (!thermalCsvPath) {
-      // Fallback for dev mode if no AppData path is set
-      setPcLoading(true)
-      fetch('/thermal_summary.csv')
-        .then((r) => {
-          if (!r.ok) throw new Error(`HTTP ${r.status} — thermal_summary.csv not found in public/`)
-          return r.text()
-        })
-        .then((text) => {
-          const nodes = parseThermalCsv(text)
-          setPcNodes(nodes)
-        })
-        .catch((e: Error) => setPcError(e.message))
-      return
-    }
-
+    if (!thermalCsvPath) return  // no path = no stale data loaded
     setPcLoading(true)
     invoke<string>('read_json_file', { path: thermalCsvPath })
-      .then((text) => {
-        const nodes = parseThermalCsv(text)
-        setPcNodes(nodes)
-      })
+      .then((text) => setPcNodes(parseThermalCsv(text)))
       .catch((e: Error) => setPcError(e.message))
   }, [thermalCsvPath, setPcNodes, setPcLoading, setPcError])
 
@@ -519,18 +489,21 @@ function CreepLoader() {
   useEffect(() => {
     if (!creepPcresPath) return
 
-    type CreepRec = { type: 'Creep'; node_id: number; body_name: string
+    // PcresRecord::Creep is serialized with rename_all = "camelCase"
+    type CreepRec = { type: 'creep'; nodeId: number; bodyName: string
                       x: number; y: number; z: number
-                      ux_um: number; uy_um: number; uz_um: number
-                      mag_um: number; dw_mpa: number }
+                      uxUm: number; uyUm: number; uzUm: number
+                      magUm: number; dwMpa: number }
 
     invoke<CreepRec[]>('read_pcres', { path: creepPcresPath })
       .then((recs) => {
-        const nodes = recs.map((r) => ({
-          node_id: r.node_id, body_name: r.body_name,
+        // Filter to Creep records only (file may contain Thermal records too)
+        const creepRecs = recs.filter((r): r is CreepRec => (r as any).type === 'creep')
+        const nodes = creepRecs.map((r) => ({
+          node_id: r.nodeId, body_name: r.bodyName,
           x: r.x, y: r.y, z: r.z,
-          ux_um: r.ux_um, uy_um: r.uy_um, uz_um: r.uz_um,
-          mag_um: r.mag_um, dw_mpa: r.dw_mpa,
+          ux_um: r.uxUm, uy_um: r.uyUm, uz_um: r.uzUm,
+          mag_um: r.magUm, dw_mpa: r.dwMpa,
         }))
         setCreepNodes(nodes)
         setPcColorMode('displacement_mag')
