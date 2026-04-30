@@ -125,12 +125,25 @@ export type PcColorMode =
   | 'displacement_mag'   // |u| [µm] free thermal expansion magnitude
 
 /** One PCB point-cloud node from the *PCB_POINT_CLOUD section of a .pcprep file.
- *  metal_fraction: 0 = pure FR4 dielectric, 1 = pure copper conductor. */
+ *  metal_fraction: 0 = pure FR4 dielectric, 1 = pure copper conductor.
+ *  face_tag: S_top, S_bot, S_side_*, V (volume interior), E_* (edge) */
 export interface TraceNode {
   x:             number
   y:             number
   z:             number
   metalFraction: number
+  faceTag:       string
+}
+
+/** One node from any body section of a .pcprep file.
+ *  Covers all bodies: PCB layers, solder joints, components.
+ *  Used for the full structural point-cloud view (body / face-tag colour modes). */
+export interface PcprepNode {
+  x:        number
+  y:        number
+  z:        number
+  bodyName: string
+  faceTag:  string
 }
 
 /** One node from _creep_contour.csv — displacement + creep energy per node. */
@@ -256,7 +269,8 @@ interface SimState {
 
   // ── Point cloud ──
   pcNodes:        ThermalNode[]
-  traceNodes:     TraceNode[]        // PCB metal-fraction nodes from .pcprep
+  traceNodes:     TraceNode[]        // PCB metal-fraction nodes from *PCB_POINT_CLOUD sections
+  pcprepNodes:    PcprepNode[]       // all-body structural nodes from all *POINT_CLOUD sections
   creepNodes:     CreepNode[]        // per-node displacement + ΔW from creep solver
   pcVisible:      boolean
   pcColorMode:    PcColorMode
@@ -266,6 +280,7 @@ interface SimState {
 
   setPcNodes:         (nodes: ThermalNode[]) => void
   setTraceNodes:      (nodes: TraceNode[]) => void
+  setPcprepNodes:     (nodes: PcprepNode[]) => void
   setCreepNodes:      (nodes: CreepNode[]) => void
   setPcVisible:       (v: boolean) => void
   setPcColorMode:     (mode: PcColorMode) => void
@@ -375,6 +390,7 @@ export const useSimStore = create<SimState>((set) => ({
   // ── Point cloud defaults ──
   pcNodes:        [],
   traceNodes:     [],
+  pcprepNodes:    [],
   creepNodes:     [],
   pcVisible:      false,
   pcColorMode:    'body',
@@ -384,6 +400,7 @@ export const useSimStore = create<SimState>((set) => ({
 
   setPcNodes:        (nodes) => set({ pcNodes: nodes, pcLoading: false, pcError: null }),
   setTraceNodes:     (nodes) => set({ traceNodes: nodes }),
+  setPcprepNodes:    (nodes) => set({ pcprepNodes: nodes }),
   setCreepNodes:     (nodes) => set({ creepNodes: nodes }),
   setPcVisible:      (v)     => set({ pcVisible: v }),
   setPcColorMode:    (mode)  => set({ pcColorMode: mode }),
@@ -420,6 +437,7 @@ export const useSimStore = create<SimState>((set) => ({
     creepPcresPath:    null,
     pcNodes:           [],
     traceNodes:        [],
+    pcprepNodes:       [],
     creepNodes:        [],
     pcVisible:         false,
     pcColorMode:       'body',

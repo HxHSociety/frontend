@@ -20,6 +20,7 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   const setImportedCvg  = useSimStore((s) => s.setImportedCvg)
   const setJobState     = useSimStore((s) => s.setJobState)
   const setTraceNodes   = useSimStore((s) => s.setTraceNodes)
+  const setPcprepNodes  = useSimStore((s) => s.setPcprepNodes)
   const setPcVisible    = useSimStore((s) => s.setPcVisible)
   const setPcColorMode  = useSimStore((s) => s.setPcColorMode)
   const resetAll        = useSimStore((s) => s.resetAll)
@@ -155,28 +156,46 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
       // ── .pcprep found → load point cloud mesh from pcprep ─────────────────
       store.setPcprepPath(status.pcprep)
 
-      // Trace nodes = PCB layer nodes with metal-fraction data (from *PCB_POINT_CLOUD
-      // section of the .pcprep). This is the primary structural view of the mesh.
-      let nodeCount = 0
+      // ── 1. All-body structural nodes (body / face-tag colour mode) ─────────
+      // read_pcprep_all_nodes reads EVERY *PCB_POINT_CLOUD and *POINT_CLOUD,BODY
+      // section → gives us PCB layers + solder joints + components in one array.
+      let allNodeCount = 0
+      try {
+        const allNodes = await tauriInvoke('read_pcprep_all_nodes', { pcprepPath: status.pcprep }) as Array<{
+          x: number; y: number; z: number; bodyName: string; faceTag: string
+        }>
+        if (allNodes && allNodes.length > 0) {
+          setPcprepNodes(allNodes)
+          allNodeCount = allNodes.length
+        }
+      } catch (e) {
+        console.warn('[handleGenerate] pcprep all-nodes failed:', e)
+      }
+
+      // ── 2. PCB trace nodes (metal-fraction colour mode) ────────────────────
+      // *PCB_POINT_CLOUD sections only — used for the copper-density overlay.
+      let traceCount = 0
       try {
         const raw = await tauriInvoke('read_trace_map', { pcprepPath: status.pcprep }) as Array<{
-          x: number; y: number; z: number; metalFraction: number
+          x: number; y: number; z: number; metalFraction: number; faceTag: string
         }>
         if (raw && raw.length > 0) {
           setTraceNodes(raw)
-          nodeCount = raw.length
+          traceCount = raw.length
         }
       } catch (e) {
         console.warn('[handleGenerate] trace nodes failed:', e)
       }
 
-      // Only set pcColorMode + pcVisible if we actually loaded something.
-      // metal_fraction = structural view from pcprep (NOT thermal_summary.csv).
+      const nodeCount = allNodeCount || traceCount
+
+      // Activate point cloud view — prefer body mode (full assembly) when
+      // pcprepNodes loaded, fall back to metal_fraction (PCB only).
+      // Don't overwrite a post-solve displacement result.
       if (nodeCount > 0) {
-        // Don't overwrite a post-solve result colour mode
         const st = useSimStore.getState()
         if (st.creepNodes.length === 0) {
-          setPcColorMode('metal_fraction')
+          setPcColorMode(allNodeCount > 0 ? 'body' : 'metal_fraction')
           setPcVisible(true)
         }
       }

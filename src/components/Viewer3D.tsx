@@ -520,7 +520,7 @@ function TraceLoader() {
 
   useEffect(() => {
     if (!pcprepPath) return
-    invoke<Array<{ x: number; y: number; z: number; metalFraction: number }>>(
+    invoke<Array<{ x: number; y: number; z: number; metalFraction: number; faceTag: string }>>(
       'read_trace_map', { pcprepPath }
     )
       .then((raw) => {

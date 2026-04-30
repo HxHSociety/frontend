@@ -486,7 +486,7 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
     //    (path unchanged so TraceLoader won't re-fire, need to force it here).
     if (pcprepPath) {
       try {
-        const raw = await invoke<Array<{ x: number; y: number; z: number; metalFraction: number }>>(
+        const raw = await invoke<Array<{ x: number; y: number; z: number; metalFraction: number; faceTag: string }>>(
           'read_trace_map', { pcprepPath }
         )
         if (raw && raw.length > 0) {
