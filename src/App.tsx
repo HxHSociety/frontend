@@ -128,14 +128,9 @@ export default function App() {
     startup()
   }, [setSessionId, setSessionDirs, setModelPath, setPcprepPath, setFatiguePath, setThermalCsvPath, setCreepPcresPath])
 
-  // Show ResultsPanel only when at least one result set is available.
-  // When mesh is loaded but nothing is solved yet, the panel stays hidden so
-  // the full viewport is dedicated to the 3D model + point cloud.
-  // NOTE: must be called here (before any conditional return) to comply with
-  // the Rules of Hooks — hooks cannot be called after an early return.
-  // Results panel only appears when solver output is available
+  // Results panel appears when solver output is available or a simulation has finished.
   const hasResults = useSimStore(
-    (s) => s.fatigueData !== null || s.creepNodes.length > 0
+    (s) => s.fatigueData !== null || s.creepNodes.length > 0 || s.simCases.some(c => c.status === 'done')
   )
 
   const handleNew    = () => setIsNewProject(true)

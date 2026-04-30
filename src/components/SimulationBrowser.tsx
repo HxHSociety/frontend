@@ -464,63 +464,94 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
   const sessionId       = useSimStore((s) => s.sessionId)
   const setCreepNodes   = useSimStore((s) => s.setCreepNodes)
   const setFatigueData  = useSimStore((s) => s.setFatigueData)
+  const setTraceNodes   = useSimStore((s) => s.setTraceNodes)
   const setPcColorMode  = useSimStore((s) => s.setPcColorMode)
   const setPcVisible    = useSimStore((s) => s.setPcVisible)
 
-  // Called after every successful solve to populate the store with creep + fatigue data.
-  async function loadResults(resultPath: string, creepPcresPath: string) {
-    console.log('[loadResults] Loading:', { resultPath, creepPcresPath })
-    // Load fatigue JSON → FatiguePanel + risk pill counts in toolbar
+  // Load confirmed file paths into the store.
+  async function loadResults(resultPath: string, creepPcresPath: string, pcprepPath?: string) {
+    const store = useSimStore.getState()
+
+    // 1. Fatigue JSON → Results panel / FatigueTab
     try {
       const jsonStr = await invoke<string>('read_json_file', { path: resultPath })
-      const data = JSON.parse(jsonStr) as FatigueData
-      console.log('[loadResults] Fatigue data loaded summary:', data.summary)
-      setFatigueData(data)
+      setFatigueData(JSON.parse(jsonStr) as FatigueData)
+      store.setFatiguePath(resultPath)
     } catch (e) {
-      console.error('[loadResults] Could not load fatigue JSON:', e)
+      console.error('[loadResults] fatigue JSON failed:', resultPath, e)
     }
 
-    // Load all nodes from pcres → ΔW and displacement contour
+    // 2. Trace nodes from pcprep (body / metal_fraction 3D view)
+    //    Always reload — handles both auto-solve (new pcprep) and explicit-generate
+    //    (path unchanged so TraceLoader won't re-fire, need to force it here).
+    if (pcprepPath) {
+      try {
+        const raw = await invoke<Array<{ x: number; y: number; z: number; metalFraction: number }>>(
+          'read_trace_map', { pcprepPath }
+        )
+        if (raw && raw.length > 0) {
+          setTraceNodes(raw)
+          store.setPcprepPath(pcprepPath)
+        }
+      } catch (e) {
+        console.warn('[loadResults] trace nodes failed:', e)
+      }
+    }
+
+    // 3. Creep nodes → displacement + ΔW contour in 3D viewer
     try {
       type CreepRec = { type: 'creep'; nodeId: number; bodyName: string
                         x: number; y: number; z: number
                         uxUm: number; uyUm: number; uzUm: number
                         magUm: number; dwMpa: number }
       const recs = await invoke<CreepRec[]>('read_pcres', { path: creepPcresPath })
-      console.log(`[loadResults] Creep nodes loaded: ${recs.length}`)
-      const nodes: CreepNode[] = recs.map((r) => ({
-        node_id: r.nodeId, body_name: r.bodyName,
-        x: r.x, y: r.y, z: r.z,
-        ux_um: r.uxUm, uy_um: r.uyUm, uz_um: r.uzUm,
-        mag_um: r.magUm, dw_mpa: r.dwMpa,
-      }))
+      const nodes: CreepNode[] = recs
+        .filter((r): r is CreepRec => (r as any).type === 'creep')
+        .map((r) => ({
+          node_id: r.nodeId, body_name: r.bodyName,
+          x: r.x, y: r.y, z: r.z,
+          ux_um: r.uxUm, uy_um: r.uyUm, uz_um: r.uzUm,
+          mag_um: r.magUm, dw_mpa: r.dwMpa,
+        }))
       setCreepNodes(nodes)
+      store.setCreepPcresPath(creepPcresPath)
       setPcColorMode('displacement_mag')
       setPcVisible(true)
     } catch (e) {
-      console.error('[loadResults] Could not load creep pcres:', e)
+      console.error('[loadResults] creep pcres failed:', creepPcresPath, e)
+      // Fallback: show metal_fraction if trace nodes were loaded
+      if (pcprepPath) { setPcColorMode('metal_fraction'); setPcVisible(true) }
     }
   }
 
   async function handleSolve() {
     setCtxMenu(null)
     updateSimCase(sim.id, { status: 'running' })
+
+    const sid     = sessionId
+    const simName = sim.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)
+
+    if (!sid) {
+      updateSimCase(sim.id, { status: 'error' })
+      setJobState({ status: 'error', message: 'No active session — import a board file first.' })
+      return
+    }
+
+    // Use the global pcprepPath if the sim case doesn't have one yet
+    const globalPcprep    = useSimStore.getState().pcprepPath
+    const effectivePcprep = sim.pcprepPath ?? globalPcprep ?? undefined
+
+    // ── Run the solver (we catch errors so we can still scan for output below) ──
     try {
-      const sid     = sessionId
-      const simName = sim.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)
+      if (effectivePcprep) {
+        if (!sim.pcprepPath) updateSimCase(sim.id, { pcprepPath: effectivePcprep })
 
-      if (!sid) {
-        throw new Error('No active session — import a board file first (File → Import).')
-      }
-
-      if (sim.pcprepPath) {
-        // ── Point cloud already generated — write .pcsim then solve ────────────
         setJobState({ status: 'running', message: `Preparing .pcsim for "${sim.name}"…` })
         const pcsimPath = await invoke<string>('write_pcsim_file', {
           params: {
             session_id:  sid,
             sim_name:    simName,
-            pcprep_path: sim.pcprepPath,
+            pcprep_path: effectivePcprep,
             ambient_c:   sim.ambientTemp_c,
             curve_name:  sim.standardKey ?? 'user-profile',
             profile_pts: sim.profile.map((p) => [p.time_min, p.temp_c]),
@@ -530,50 +561,54 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
           },
         })
         updateSimCase(sim.id, { pcsimPath })
-
         setJobState({ status: 'running', message: `Solving "${sim.name}"…` })
-        const resultPath = await invoke<string>('run_solver', {
-          pcsimPath,
-          sessionId: sid,
-          simName,
-        })
-
-        // Derive creep pcres path from same folder
-        const creepPcresPath = resultPath.replace('_solder_fatigue.json', '_creep.pcres')
-        updateSimCase(sim.id, { status: 'done', resultPath, creepPcresPath })
-        useSimStore.getState().setActiveResultSimId(sim.id)
-        setJobState({ status: 'done', message: `"${sim.name}" solved → ${resultPath}` })
-        void loadResults(resultPath, creepPcresPath)
+        await invoke('run_solver', { pcsimPath, sessionId: sid, simName })
 
       } else if (importedCvgPath) {
-        // ── No pcprep yet — auto-generate point cloud then solve ────────────────
-        setJobState({ status: 'running', message: `Auto-generating point cloud for "${sim.name}"…` })
-
-        const result = await invoke<{ fatiguePath: string; pcprepPath: string }>('run_solver_auto', {
-          cvgPath: importedCvgPath,
-          sessionId: sid,
-          simName,
-        })
-        const fatiguePath = result.fatiguePath
-        const pcprepPath  = result.pcprepPath
-
-        const creepPcresPath = fatiguePath.replace('_solder_fatigue.json', '_creep.pcres')
-        updateSimCase(sim.id, {
-          status: 'done',
-          resultPath:   fatiguePath,
-          creepPcresPath,
-          ...(pcprepPath ? { pcprepPath } : {}),
-        })
-        useSimStore.getState().setActiveResultSimId(sim.id)
-        setJobState({ status: 'done', message: `"${sim.name}" solved → ${fatiguePath}` })
-        void loadResults(fatiguePath, creepPcresPath)
+        setJobState({ status: 'running', message: `Auto-generating point cloud + solving "${sim.name}"…` })
+        await invoke('run_solver_auto', { cvgPath: importedCvgPath, sessionId: sid, simName })
 
       } else {
-        throw new Error(`"${sim.name}": no board file found. Import an IPC-2581 file first.`)
+        throw new Error('No board file. Import an IPC-2581 file first.')
       }
     } catch (err) {
+      // Log but don't bail — the solver may have written output before exiting non-zero.
+      console.warn('[handleSolve] Solver step error (scanning for output anyway):', err)
+    }
+
+    // ── Scan the session folder for actual output files ─────────────────────────
+    // This is authoritative: we don't rely on guessed paths or solver exit codes.
+    // The solver may have written fatigue.json + creep.pcres even if it exited 1.
+    try {
+      type SStatus = {
+        modelGlb: string | null; pcprep: string | null; thermalCsv: string | null
+        fatigueJson: string | null; creepPcres: string | null
+      }
+      setJobState({ status: 'running', message: 'Scanning for output files…' })
+      const status = await invoke<SStatus>('get_session_status', { sessionId: sid })
+
+      if (status.fatigueJson) {
+        const resultPath  = status.fatigueJson
+        const creepPath   = status.creepPcres ?? resultPath.replace('_solder_fatigue.json', '_creep.pcres')
+        const pcprepFound = status.pcprep ?? effectivePcprep
+
+        updateSimCase(sim.id, {
+          status: 'done',
+          resultPath,
+          creepPcresPath: creepPath,
+          ...(pcprepFound ? { pcprepPath: pcprepFound } : {}),
+        })
+        useSimStore.getState().setActiveResultSimId(sim.id)
+        setJobState({ status: 'done', message: `"${sim.name}" solved ✔` })
+        void loadResults(resultPath, creepPath, pcprepFound)
+
+      } else {
+        updateSimCase(sim.id, { status: 'error' })
+        setJobState({ status: 'error', message: 'Solve failed — no output files found. Check rpim_solver.log.' })
+      }
+    } catch (statusErr) {
       updateSimCase(sim.id, { status: 'error' })
-      setJobState({ status: 'error', message: String(err) })
+      setJobState({ status: 'error', message: `Could not verify output files: ${statusErr}` })
     }
   }
 

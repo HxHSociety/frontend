@@ -515,6 +515,31 @@ function CreepLoader() {
   return null
 }
 
+function TraceLoader() {
+  const { pcprepPath, setTraceNodes, setPcColorMode, setPcVisible } = useSimStore()
+
+  useEffect(() => {
+    if (!pcprepPath) return
+    invoke<Array<{ x: number; y: number; z: number; metalFraction: number }>>(
+      'read_trace_map', { pcprepPath }
+    )
+      .then((raw) => {
+        if (raw && raw.length > 0) {
+          setTraceNodes(raw)
+          // Only auto-enable if we don't have results yet
+          const store = useSimStore.getState()
+          if (!store.fatigueData && store.creepNodes.length === 0) {
+            setPcColorMode('metal_fraction')
+            setPcVisible(true)
+          }
+        }
+      })
+      .catch((e) => console.warn('Could not load trace nodes on startup:', e))
+  }, [pcprepPath, setTraceNodes, setPcColorMode, setPcVisible])
+
+  return null
+}
+
 // ─── Scene ────────────────────────────────────────────────────────────────────
 
 function Scene() {
@@ -563,6 +588,7 @@ export default function Viewer3D() {
       <FatigueLoader />
       <ThermalCsvLoader />
       <CreepLoader />
+      <TraceLoader />
       <Canvas
         camera={{ position: [0, 50, 100], fov: 45, near: 0.1, far: 10000 }}
         onPointerMissed={() => { setSelectedJoint(null); selectMesh(null) }}

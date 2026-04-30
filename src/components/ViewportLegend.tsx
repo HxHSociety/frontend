@@ -11,7 +11,7 @@
 
 import { useMemo } from 'react'
 import { useSimStore, type PcColorMode } from '../stores/simStore'
-import { PC_COLOR_MODE_LABELS } from './PointCloudLayer'
+// PC_COLOR_MODE_LABELS intentionally not imported (legend uses custom strings below)
 
 // ─── Legend configuration per colour mode ────────────────────────────────────
 
@@ -99,7 +99,6 @@ export default function ViewportLegend() {
   const {
     pcVisible, pcColorMode,
     pcNodes, traceNodes, creepNodes,
-    pcThermalRange,
   } = useSimStore()
 
   // Determine which legend to show
@@ -163,7 +162,7 @@ export default function ViewportLegend() {
 
     // body / face_tag — no numeric legend
     return null
-  }, [pcVisible, pcColorMode, pcThermalRange, pcNodes, traceNodes, creepNodes])
+  }, [pcVisible, pcColorMode, pcNodes, traceNodes, creepNodes])
 
   if (!legendCfg) return null
 

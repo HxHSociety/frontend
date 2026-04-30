@@ -241,7 +241,7 @@ function CreepTab() {
     load()
   }, [activeSim, setCreepNodes, setFatigueData, setPcColorMode, setPcVisible])
 
-  const { joints, maxDw, maxMag, totalNodes } = useMemo(() => {
+  const { joints, maxDw, maxMag } = useMemo(() => {
     if (creepNodes.length === 0) return { joints: [], maxDw: 1, maxMag: 1, totalNodes: 0 }
 
     const map = new Map<string, JointCreepStats>()
