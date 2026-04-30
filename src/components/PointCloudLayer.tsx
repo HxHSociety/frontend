@@ -1,22 +1,21 @@
 /**
  * PointCloudLayer.tsx
  *
- * Renders RPIM thermal solver nodes as a THREE.Points cloud overlaid on the
- * 3D assembly.  Positions come from thermal_summary.csv (x_mm, y_mm, z_mm).
+ * Renders RPIM point-cloud nodes as a THREE.Points overlay on the 3D assembly.
+ *
+ * Data sources (separated by concern):
+ *   traceNodes   — PCB-layer nodes from .pcprep (*PCB_POINT_CLOUD section)
+ *                  used by: metal_fraction mode  (structural / trace density)
+ *   creepNodes   — all-body nodes from _creep.pcres (PCB + solder + components)
+ *                  used by: displacement_mag, creep_energy, AND body modes
+ *                  (body mode falls back to pcNodes if creepNodes is empty)
+ *   pcNodes      — legacy: all nodes from thermal_summary.csv
+ *                  used by: body / face_tag modes only when creepNodes absent
  *
  * Coordinate mapping (confirmed from gltf_convertor + rpim_pc source):
- *   thermal x_mm → Three.js X  (in-plane horizontal)
- *   thermal y_mm → Three.js Y  (in-plane depth)
- *   thermal z_mm → Three.js Z  (height: 0 = PCB top, + above, − below)
- *
- * Color modes:
- *   body     — unique hue per body_name (djb2 hash)
- *   face_tag — fixed palette: V=grey, S_top=blue, S_bot=orange, side=green, E=purple
- *
- * Smart range: PCB S_top/S_bot nodes are Dirichlet-prescribed (always span
- * the full −55→+125 °C cycle) and would flatten any per-component gradient.
- * They are excluded from range calculation so the ramp reveals the real
- * spatial variation across freely-solved component and interior nodes.
+ *   x_mm → Three.js X  (in-plane horizontal)
+ *   y_mm → Three.js Y  (in-plane depth)
+ *   z_mm → Three.js Z  (height: 0 = PCB top, + above, − below)
  */
 
 import { useRef, useEffect, useMemo } from 'react'
@@ -146,6 +145,20 @@ function buildCreepColors(nodes: CreepNode[]): { colors: Float32Array; min: numb
   return { colors, min: minDw, max: maxDw }
 }
 
+/** Body coloring for CreepNode[] — uses the same djb2 hue function.
+ *  Gives a full-assembly structural view from .pcres data (no thermal CSV needed). */
+function buildCreepBodyColors(nodes: CreepNode[]): Float32Array {
+  const colors = new Float32Array(nodes.length * 3)
+  const c = new THREE.Color()
+  for (let i = 0; i < nodes.length; i++) {
+    c.setHSL(bodyHue(nodes[i].body_name), 0.72, 0.55)
+    colors[i * 3]     = c.r
+    colors[i * 3 + 1] = c.g
+    colors[i * 3 + 2] = c.b
+  }
+  return colors
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function PointCloudLayer() {
@@ -159,7 +172,14 @@ export default function PointCloudLayer() {
   const isMetalMode = pcColorMode === 'metal_fraction'
   const isCreepMode = pcColorMode === 'creep_energy' || pcColorMode === 'displacement_mag'
 
-  // ── Active node set ───────────────────────────────────────────────────────
+  // For body/face_tag modes: prefer creepNodes (all-body data from _creep.pcres —
+  // the separation-of-concerns source for point cloud mesh after a solve).
+  // Only fall back to pcNodes (thermal_summary.csv) when creepNodes is absent.
+  const isBodyMode         = !isMetalMode && !isCreepMode
+  const bodyUseCreepNodes  = isBodyMode && creepNodes.length > 0
+  const bodyUseThermalNodes = isBodyMode && !bodyUseCreepNodes
+
+  // ── Active legacy-thermal node set (only used when creepNodes absent) ────
   const renderNodes = useMemo<ThermalNode[]>(() => pcNodes, [pcNodes])
 
   // ── Positions ─────────────────────────────────────────────────────────────
@@ -171,36 +191,37 @@ export default function PointCloudLayer() {
       }
       return buf
     }
-    if (isCreepMode) {
+    if (isCreepMode || bodyUseCreepNodes) {
       const buf = new Float32Array(creepNodes.length * 3)
       for (let i = 0; i < creepNodes.length; i++) {
         buf[i * 3] = creepNodes[i].x; buf[i * 3+1] = creepNodes[i].y; buf[i * 3+2] = creepNodes[i].z
       }
       return buf
     }
+    // Legacy: thermal_summary.csv nodes (x_mm / y_mm / z_mm field names)
     const buf = new Float32Array(renderNodes.length * 3)
     for (let i = 0; i < renderNodes.length; i++) {
       buf[i * 3] = renderNodes[i].x_mm; buf[i * 3+1] = renderNodes[i].y_mm; buf[i * 3+2] = renderNodes[i].z_mm
     }
     return buf
-  }, [isMetalMode, isCreepMode, traceNodes, creepNodes, renderNodes])
+  }, [isMetalMode, isCreepMode, bodyUseCreepNodes, traceNodes, creepNodes, renderNodes])
 
   // ── Upload positions ──────────────────────────────────────────────────────
   useEffect(() => {
     const geo = geoRef.current
-    const count = isMetalMode ? traceNodes.length
-                : isCreepMode ? creepNodes.length
+    const count = isMetalMode      ? traceNodes.length
+                : (isCreepMode || bodyUseCreepNodes) ? creepNodes.length
                 : renderNodes.length
     if (!geo || count === 0) return
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geo.computeBoundingSphere()
-  }, [isMetalMode, isCreepMode, traceNodes, creepNodes, renderNodes, positions])
+  }, [isMetalMode, isCreepMode, bodyUseCreepNodes, traceNodes, creepNodes, renderNodes, positions])
 
   // ── Build and upload colours ──────────────────────────────────────────────
   useEffect(() => {
     const geo = geoRef.current
-    const count = isMetalMode ? traceNodes.length
-                : isCreepMode ? creepNodes.length
+    const count = isMetalMode      ? traceNodes.length
+                : (isCreepMode || bodyUseCreepNodes) ? creepNodes.length
                 : renderNodes.length
     if (!geo || count === 0) return
 
@@ -211,21 +232,27 @@ export default function PointCloudLayer() {
       colors = buildDispColors(creepNodes).colors
     } else if (pcColorMode === 'creep_energy') {
       colors = buildCreepColors(creepNodes).colors
+    } else if (bodyUseCreepNodes) {
+      // body/face_tag mode sourced from creep nodes — full-assembly view from .pcres
+      colors = buildCreepBodyColors(creepNodes)
     } else {
+      // Legacy fallback: thermal_summary.csv data
       colors = buildColors(renderNodes, pcColorMode)
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     geo.attributes.color.needsUpdate = true
-  }, [isMetalMode, isCreepMode, traceNodes, creepNodes, renderNodes, pcColorMode])
+  }, [isMetalMode, isCreepMode, bodyUseCreepNodes, traceNodes, creepNodes, renderNodes, pcColorMode])
 
   // ── Visibility ────────────────────────────────────────────────────────────
   useEffect(() => {
     if (pointsRef.current) pointsRef.current.visible = pcVisible
   }, [pcVisible])
 
-  const hasNodes = isMetalMode ? traceNodes.length > 0
-                 : isCreepMode ? creepNodes.length > 0
-                 : renderNodes.length > 0
+  const hasNodes = isMetalMode      ? traceNodes.length > 0
+                 : isCreepMode       ? creepNodes.length > 0
+                 : bodyUseCreepNodes ? creepNodes.length > 0
+                 : bodyUseThermalNodes ? renderNodes.length > 0
+                 : false
   if (!hasNodes) return null
 
   return (

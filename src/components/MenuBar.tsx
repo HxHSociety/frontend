@@ -118,40 +118,82 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
       store.setSessionId(sid)
     }
 
-    try {
-      setJobState({ status: 'running', message: 'Generating point cloud…' })
+    setJobState({ status: 'running', message: 'Generating point cloud…' })
 
+    // ── Run rpim_pc — catch errors; we still scan for output below ────────────
+    // rpim_pc sometimes exits non-zero even after writing the .pcprep
+    // (e.g. post-processing step fails). We treat the filesystem as the
+    // authoritative source of truth rather than the exit code.
+    try {
       const result = await tauriInvoke('run_generate_pc', {
         cvgPath: store.importedCvgPath, configJson, sessionId: sid,
       }) as { pcprepPath: string; configPath: string; materialsPath: string }
 
-      // Store pcprep path for Material Browser
-      store.setPcprepPath(result.pcprepPath)
-
-      // Load trace nodes immediately → metal-fraction contour in 3D viewer
-      try {
-        const traceNodes = await tauriInvoke('read_trace_map', { pcprepPath: result.pcprepPath }) as any[]
-        setTraceNodes(traceNodes)
-        setPcColorMode('metal_fraction')
-        setPcVisible(true)
-      } catch (e) {
-        console.warn('Could not auto-load trace nodes:', e)
-      }
-
-      // Store thermal CSV path (used by ThermalCsvLoader if thermal analysis was run)
-      store.setThermalCsvPath(result.pcprepPath.replace('.pcprep', '_thermal_summary.csv'))
-
-      // Load body→material config written by rpim_pc
+      // Load body→material config written by rpim_pc (best-effort)
       try {
         const configStr = await tauriInvoke('read_json_file', { path: result.configPath }) as string
         store.setRpimConfig(JSON.parse(configStr) as RpimConfig)
-      } catch {
-        // config not available yet — non-fatal
+      } catch { /* non-fatal */ }
+    } catch (err) {
+      console.warn('[handleGenerate] rpim_pc error (scanning for output anyway):', err)
+    }
+
+    // ── Scan session folder for actual output files ───────────────────────────
+    try {
+      type SStatus = {
+        modelGlb: string | null; pcprep: string | null; thermalCsv: string | null
+        fatigueJson: string | null; creepPcres: string | null
+      }
+      setJobState({ status: 'running', message: 'Scanning for point cloud files…' })
+      const status = await tauriInvoke('get_session_status', { sessionId: sid }) as SStatus
+
+      if (!status.pcprep) {
+        setJobState({ status: 'error', message: 'Point cloud generation failed — no .pcprep found. Check rpim_pc.log.' })
+        return
       }
 
-      setJobState({ status: 'done', message: 'Point cloud ready' })
-    } catch (err) {
-      setJobState({ status: 'error', message: String(err) })
+      // ── .pcprep found → load point cloud mesh from pcprep ─────────────────
+      store.setPcprepPath(status.pcprep)
+
+      // Trace nodes = PCB layer nodes with metal-fraction data (from *PCB_POINT_CLOUD
+      // section of the .pcprep). This is the primary structural view of the mesh.
+      let nodeCount = 0
+      try {
+        const raw = await tauriInvoke('read_trace_map', { pcprepPath: status.pcprep }) as Array<{
+          x: number; y: number; z: number; metalFraction: number
+        }>
+        if (raw && raw.length > 0) {
+          setTraceNodes(raw)
+          nodeCount = raw.length
+        }
+      } catch (e) {
+        console.warn('[handleGenerate] trace nodes failed:', e)
+      }
+
+      // Only set pcColorMode + pcVisible if we actually loaded something.
+      // metal_fraction = structural view from pcprep (NOT thermal_summary.csv).
+      if (nodeCount > 0) {
+        // Don't overwrite a post-solve result colour mode
+        const st = useSimStore.getState()
+        if (st.creepNodes.length === 0) {
+          setPcColorMode('metal_fraction')
+          setPcVisible(true)
+        }
+      }
+
+      // Only set thermalCsvPath if the file actually exists (checked by session status).
+      // Never blindly point at a .csv path — loading a 200 MB file on every pcprep
+      // generation would hang the UI.
+      if (status.thermalCsv) {
+        store.setThermalCsvPath(status.thermalCsv)
+      }
+
+      const label = nodeCount > 0
+        ? `Point cloud ready — ${(nodeCount / 1000).toFixed(1)} k PCB nodes`
+        : 'Point cloud generated (no PCB trace data to display)'
+      setJobState({ status: 'done', message: label })
+    } catch (scanErr) {
+      setJobState({ status: 'error', message: `Point cloud scan failed: ${scanErr}` })
     }
   }
 
