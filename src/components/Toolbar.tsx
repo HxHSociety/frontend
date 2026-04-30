@@ -48,27 +48,25 @@ const SEL_MODES: { mode: SelectionMode; label: string; tip: string; icon: React.
 /** Tooltip descriptions for each point-cloud colour mode. */
 const PC_MODE_TIPS: Record<PcColorMode, string> = {
   body:
-    'Body — unique hue per component body name (for spatial identification).',
+    'All Bodies — every mesh node from the .pcprep file, colored by body name. ' +
+    'Shows the full 3D point-cloud mesh: PCB layers, solder joints, and components together.',
   face_tag:
-    'Face — surface classification of each solver node: ' +
-    'Grey=Volume interior, Blue=Top surface, Orange=Bottom surface, ' +
-    'Green=Side wall, Purple=Edge node.',
+    'Faces — surface classification per node: ' +
+    'Blue = Top surface  |  Orange = Bottom surface  |  ' +
+    'Green = Side wall  |  White = Volume interior  |  Edge nodes.',
   metal_fraction:
-    'Metal — copper (red) vs FR4 dielectric (blue) distribution at each PCB point-cloud node. ' +
-    'metal_fraction=1 → pure copper trace, metal_fraction=0 → pure FR4 substrate. ' +
-    'Available after point cloud generation (rpim_pc).',
+    'Metal Fraction — copper (red) vs FR4 dielectric (blue) at each PCB node. ' +
+    '1.0 = pure copper trace, 0.0 = pure FR4 substrate. ' +
+    'Reveals trace density across all PCB layers.',
   creep_energy:
-    'ΔW — Anand viscoplastic creep strain energy density per solder joint [MPa]. ' +
-    'Purple = low ΔW (long life), yellow = high ΔW (short life). ' +
-    'Non-solder nodes shown as grey. Load _creep_contour.csv to enable.',
+    'ΔW (Creep Energy) — Anand viscoplastic creep strain energy density [MPa] per node. ' +
+    'Purple = low ΔW (long life)  →  Yellow = high ΔW (short life). ' +
+    'Non-solder nodes shown as dark grey. Available after solving.',
   displacement_mag:
-    'Disp — free-thermal-expansion displacement magnitude |u| [µm] at the hot extreme. ' +
-    'Blue = small displacement (near board centre), red = large (corners and mismatched materials). ' +
-    'Captures CTE mismatch deformation. Load _creep_contour.csv to enable.',
+    'Displacement — free-thermal expansion magnitude |u| [µm] at peak temperature. ' +
+    'Blue = small  →  Red = large. Reveals CTE-mismatch hot spots across the assembly. ' +
+    'Available after solving.',
 }
-
-const BASE_PC_MODES: PcColorMode[] = ['body', 'face_tag']
-
 
 export default function Toolbar() {
   const {
@@ -76,23 +74,37 @@ export default function Toolbar() {
     pcVisible, setPcVisible,
     pcColorMode, setPcColorMode,
     pcPointSize, setPcPointSize,
-    pcNodes, traceNodes, creepNodes, pcLoading, pcError,
+    pcNodes, traceNodes, pcprepNodes, creepNodes, pcLoading, pcError,
     selectionMode, setSelectionMode,
   } = useSimStore()
 
-  const summary = fatigueData?.summary
+  const summary    = fatigueData?.summary
   const isMetalMode = pcColorMode === 'metal_fraction'
   const isCreepMode = pcColorMode === 'creep_energy' || pcColorMode === 'displacement_mag'
+  const isBodyMode  = !isMetalMode && !isCreepMode
 
-  const activeNodeCount = isMetalMode ? traceNodes.length
-                        : isCreepMode ? creepNodes.length
-                        : pcNodes.length
+  // ── Active node count — mirrors PointCloudLayer's source-priority logic ──
+  const activeNodeCount =
+      isMetalMode                             ? traceNodes.length
+    : isCreepMode                             ? creepNodes.length
+    : isBodyMode && pcprepNodes.length > 0   ? pcprepNodes.length   // from .pcprep
+    : isBodyMode && creepNodes.length  > 0   ? creepNodes.length    // from .pcres
+    : pcNodes.length                                                  // legacy thermal CSV
 
-  // Build available modes: always show base; append extras when data loaded
+  // Any point cloud data loaded (for showing controls)
+  const hasAnyNodes = pcprepNodes.length > 0 || traceNodes.length > 0
+                   || creepNodes.length  > 0 || pcNodes.length   > 0
+
+  // ── Build mode buttons — show body/face only when structural data available;
+  //    metal_fraction when traceNodes loaded; creep modes when creepNodes loaded ─
   const pcModes: PcColorMode[] = [
-    ...BASE_PC_MODES,
-    ...(traceNodes.length > 0  ? ['metal_fraction' as PcColorMode] : []),
-    ...(creepNodes.length > 0  ? ['creep_energy', 'displacement_mag'] as PcColorMode[] : []),
+    // All-bodies structural view — from pcprepNodes (post-generate) or creepNodes (post-solve)
+    ...((pcprepNodes.length > 0 || creepNodes.length > 0 || pcNodes.length > 0)
+        ? (['body', 'face_tag'] as PcColorMode[]) : []),
+    // Metal-fraction overlay — requires PCB trace data from .pcprep
+    ...(traceNodes.length  > 0 ? ['metal_fraction' as PcColorMode]                        : []),
+    // Solver results — requires creep pcres
+    ...(creepNodes.length  > 0 ? (['creep_energy', 'displacement_mag'] as PcColorMode[]) : []),
   ]
 
   // Solder-joint ΔT range (for uniformity warning)
@@ -150,22 +162,22 @@ export default function Toolbar() {
         {/* Toggle button */}
         <button
           onClick={() => setPcVisible(!pcVisible)}
-          disabled={activeNodeCount === 0 && !pcLoading}
+          disabled={!hasAnyNodes && !pcLoading}
           title={
             pcError
               ? `Error: ${pcError}`
-              : activeNodeCount === 0
-              ? isMetalMode
-                ? 'Load a .pcprep file via Point Clouds → Generate to enable metal mapping'
-                : 'Copy thermal_summary.csv to frontend/public/ to enable'
+              : !hasAnyNodes
+              ? 'Generate a point cloud first (Point Clouds → Generate…)'
               : pcVisible
               ? 'Hide point cloud'
-              : `Show ${activeNodeCount.toLocaleString()} ${isMetalMode ? 'trace' : 'mesh'} nodes`
+              : `Show ${activeNodeCount.toLocaleString()} nodes (${
+                  isMetalMode ? 'metal fraction' : isCreepMode ? 'solver results' : 'all bodies'
+                })`
           }
           className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-all
             ${pcVisible
               ? 'bg-violet-600/30 border-violet-500/50 text-violet-300'
-              : activeNodeCount > 0
+              : hasAnyNodes
               ? 'bg-white/5 border-white/10 text-white/60 hover:text-white/90 hover:bg-white/8'
               : 'bg-white/[0.03] border-white/5 text-white/25 cursor-not-allowed'
             }`}
@@ -186,16 +198,16 @@ export default function Toolbar() {
             ? 'Loading…'
             : activeNodeCount > 0
             ? `Points ${activeNodeCount >= 1000 ? `${(activeNodeCount / 1000).toFixed(0)}k` : activeNodeCount}`
-            : isMetalMode ? 'No pcprep' : 'No CSV'}
+            : 'No data'}
         </button>
 
-        {/* Color mode selector — only when visible and at least one node set is loaded */}
-        {pcVisible && (pcNodes.length > 0 || traceNodes.length > 0 || creepNodes.length > 0) && (
+        {/* Color mode selector — visible once any node data is loaded */}
+        {hasAnyNodes && pcModes.length > 0 && (
           <div className="flex items-center gap-0.5 bg-white/5 rounded-lg p-0.5">
             {pcModes.map((mode) => (
               <button
                 key={mode}
-                onClick={() => setPcColorMode(mode)}
+                onClick={() => { setPcColorMode(mode); if (!pcVisible) setPcVisible(true) }}
                 title={PC_MODE_TIPS[mode]}
                 className={`px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors ${
                   pcColorMode === mode
@@ -210,7 +222,7 @@ export default function Toolbar() {
         )}
 
         {/* Point size control — only when visible */}
-        {pcVisible && (pcNodes.length > 0 || traceNodes.length > 0 || creepNodes.length > 0) && (
+        {pcVisible && hasAnyNodes && (
           <div className="flex items-center gap-1.5">
             <span className="text-white/35 text-[10px]">pt</span>
             <input

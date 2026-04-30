@@ -312,10 +312,10 @@ export default function PointCloudLayer() {
 // ─── Legend data (exported for Toolbar) ──────────────────────────────────────
 
 export const PC_COLOR_MODE_LABELS: Record<PcColorMode, string> = {
-  body:             'Body',
-  face_tag:         'Face',
-  metal_fraction:   'Metal',
+  body:             'All Bodies',
+  face_tag:         'Faces',
+  metal_fraction:   'Metal Fraction',
   creep_energy:     'ΔW',
-  displacement_mag: 'Disp',
+  displacement_mag: 'Displacement',
 }
 
