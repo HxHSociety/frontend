@@ -192,13 +192,10 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
 
       // Activate point cloud view — prefer body mode (full assembly) when
       // pcprepNodes loaded, fall back to metal_fraction (PCB only).
-      // Don't overwrite a post-solve displacement result.
+      // Always activate on generate; the user explicitly requested a new cloud.
       if (nodeCount > 0) {
-        const st = useSimStore.getState()
-        if (st.creepNodes.length === 0) {
-          setPcColorMode(allNodeCount > 0 ? 'body' : 'metal_fraction')
-          setPcVisible(true)
-        }
+        setPcColorMode(allNodeCount > 0 ? 'body' : 'metal_fraction')
+        setPcVisible(true)
       }
 
       // Only set thermalCsvPath if the file actually exists (checked by session status).

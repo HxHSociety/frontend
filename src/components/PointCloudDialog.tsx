@@ -62,10 +62,6 @@ export default function PointCloudDialog({ onClose, onGenerate }: Props) {
 
   // local copy — only committed to store on OK
   const [s, setS] = useState<PointCloudSettings>(storedSettings)
-  const [controlType, setControlType] = useState<'global' | 'local'>(
-    'global'   // local mode lets you override per-body; global uses "default" for all
-  )
-
   function updDefault(r: NodeRes) {
     setS((prev) => ({ ...prev, default: r }))
   }
@@ -77,12 +73,8 @@ export default function PointCloudDialog({ onClose, onGenerate }: Props) {
   }
 
   function handleGenerate() {
-    // If global mode, sync per-body resolutions to default
-    const committed: PointCloudSettings = controlType === 'global'
-      ? { ...s, bodies: { PCB_substrate: s.default, solder_joints: s.default } }
-      : s
-    setPcSettings(committed)
-    onGenerate(JSON.stringify(committed, null, 2))
+    setPcSettings(s)
+    onGenerate(JSON.stringify(s, null, 2))
     onClose()
   }
 
@@ -126,47 +118,54 @@ export default function PointCloudDialog({ onClose, onGenerate }: Props) {
           </div>
         </section>
 
-        {/* ── Control type ── */}
+        {/* ── Node Density ── */}
         <section className="mb-5">
           <h3 className="text-white/60 text-xs uppercase tracking-wider mb-3">Node Density</h3>
-          <div className="flex gap-6 mb-4">
-            {(['global', 'local'] as const).map((t) => (
-              <label key={t} className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="controlType"
-                  checked={controlType === t}
-                  onChange={() => setControlType(t)}
-                  className="accent-violet-500"
-                />
-                <span className="text-white/80 text-sm capitalize">{t}</span>
-              </label>
-            ))}
-          </div>
+          <p className="text-white/35 text-[11px] mb-4 leading-relaxed">
+            NX × NY = node grid across each body's footprint. NZ = nodes through thickness.
+            PCB layers share one 200 × 200 grid across the full board; the <em>PCB substrate</em>
+            row controls that grid. Solder joints use a separate per-joint grid (keep ≤ 10 × 10
+            to avoid generating millions of nodes).
+          </p>
 
-          {controlType === 'global' ? (
-            <ResRow label="All bodies" res={s.default} onChange={updDefault} />
-          ) : (
-            <div className="space-y-4">
+          <div className="space-y-4">
+            {/* PCB substrate — wildcard for all PCB layers */}
+            <div>
               <ResRow
-                label="PCB substrate"
+                label="PCB layers  (NX × NY = board-wide grid)"
                 res={s.bodies.PCB_substrate}
                 onChange={(r) => updBody('PCB_substrate', r)}
               />
+              <p className="text-white/30 text-[10px] mt-1 ml-1">
+                ≈ {(s.bodies.PCB_substrate.nx * s.bodies.PCB_substrate.ny).toLocaleString()} nodes/layer
+                (metal-fraction map resolution)
+              </p>
+            </div>
+
+            {/* Solder joints — wildcard for all solder_* bodies */}
+            <div>
               <ResRow
-                label="Solder joints"
+                label="Solder joints  (NX × NY × NZ per joint)"
                 res={s.bodies.solder_joints}
                 onChange={(r) => updBody('solder_joints', r)}
               />
-              <div className="border-t border-white/10 pt-3">
-                <ResRow
-                  label="Default (components + other)"
-                  res={s.default}
-                  onChange={updDefault}
-                />
-              </div>
+              <p className="text-white/30 text-[10px] mt-1 ml-1">
+                {s.bodies.solder_joints.nx} × {s.bodies.solder_joints.ny} × {s.bodies.solder_joints.nz}
+                {' = '}
+                {(s.bodies.solder_joints.nx * s.bodies.solder_joints.ny * s.bodies.solder_joints.nz).toLocaleString()} nodes/joint
+                {' — keep ≤ 10×10×3 for fast solve'}
+              </p>
             </div>
-          )}
+
+            {/* Default for components */}
+            <div className="border-t border-white/10 pt-3">
+              <ResRow
+                label="Components / other bodies (default)"
+                res={s.default}
+                onChange={updDefault}
+              />
+            </div>
+          </div>
         </section>
 
         {/* ── Actions ── */}

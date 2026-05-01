@@ -78,11 +78,16 @@ export interface PointCloudSettings {
   }
 }
 
+// Defaults match rpim_pc's actual behaviour:
+//   PCB layers   — 200×200 nodes across the board footprint, nz auto (n_layers×2)
+//   Solder joints — 5×5×3 = 75 nodes per joint (fast; enough for Anand ODE)
+// "PCB_substrate" is the wildcard key rpim_pc uses for ALL PCB layer bodies.
+// "solder_joints" is the wildcard key rpim_pc uses for ALL solder joint bodies.
 export const DEFAULT_PC_SETTINGS: PointCloudSettings = {
-  default:  { nx: 10, ny: 10, nz: 5 },
+  default:  { nx: 200, ny: 200, nz: 5 },
   bodies: {
-    PCB_substrate: { nx: 10, ny: 10, nz: 5 },
-    solder_joints: { nx: 10, ny: 10, nz: 3 },
+    PCB_substrate: { nx: 200, ny: 200, nz: 4 },
+    solder_joints: { nx: 5,   ny: 5,   nz: 3 },
   },
   rpim: { alpha_c: 4.0, q: 1.03, support_radius_multiplier: 2.5 },
 }
