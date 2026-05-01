@@ -465,6 +465,7 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
   const setCreepNodes   = useSimStore((s) => s.setCreepNodes)
   const setFatigueData  = useSimStore((s) => s.setFatigueData)
   const setTraceNodes   = useSimStore((s) => s.setTraceNodes)
+  const setPcprepNodes  = useSimStore((s) => s.setPcprepNodes)
   const setPcColorMode  = useSimStore((s) => s.setPcColorMode)
   const setPcVisible    = useSimStore((s) => s.setPcVisible)
 
@@ -534,21 +535,80 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
 
     const sid     = sessionId
     const simName = sim.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)
+    const simId   = sim.id
 
     if (!sid) {
-      updateSimCase(sim.id, { status: 'error' })
+      updateSimCase(simId, { status: 'error' })
       setJobState({ status: 'error', message: 'No active session — import a board file first.' })
       return
     }
 
-    // Use the global pcprepPath if the sim case doesn't have one yet
     const globalPcprep    = useSimStore.getState().pcprepPath
     const effectivePcprep = sim.pcprepPath ?? globalPcprep ?? undefined
 
-    // ── Run the solver (we catch errors so we can still scan for output below) ──
+    // ── Register solver://done listener BEFORE invoking ──────────────────────
+    // run_solver / run_solver_auto now return immediately and emit this event
+    // when the background solver thread finishes.  Registering before the
+    // invoke avoids any race where a very fast solver emits before we listen.
+    type DonePayload = {
+      simId: string; sessionId: string
+      fatiguePath?: string; pcprepPath?: string; error?: string
+    }
+    let cleanupListener: (() => void) | null = null
+
+    const listenerReady = listen<DonePayload>('solver://done', async (event) => {
+      if (event.payload.simId !== simId) return  // event for a different sim
+      cleanupListener?.()
+
+      const payload = event.payload
+      if (payload.error) {
+        // Solver errored — still scan filesystem; partial output may exist
+        console.warn('[solver://done] solver reported error:', payload.error)
+      }
+
+      // Scan the session folder — authoritative source of truth
+      try {
+        type SStatus = {
+          modelGlb: string | null; pcprep: string | null; thermalCsv: string | null
+          fatigueJson: string | null; creepPcres: string | null
+        }
+        setJobState({ status: 'running', message: 'Loading results…' })
+        const status = await invoke<SStatus>('get_session_status', { sessionId: payload.sessionId })
+
+        const resultPath  = status.fatigueJson ?? payload.fatiguePath ?? null
+        const pcprepFound = status.pcprep ?? payload.pcprepPath ?? effectivePcprep ?? null
+
+        if (resultPath) {
+          const creepPath = status.creepPcres
+            ?? resultPath.replace('_solder_fatigue.json', '_creep.pcres')
+
+          updateSimCase(simId, {
+            status: 'done', resultPath,
+            creepPcresPath: creepPath,
+            ...(pcprepFound ? { pcprepPath: pcprepFound } : {}),
+          })
+          useSimStore.getState().setActiveResultSimId(simId)
+          setJobState({ status: 'done', message: `"${sim.name}" solved ✔` })
+          void loadResults(resultPath, creepPath, pcprepFound ?? undefined)
+        } else {
+          updateSimCase(simId, { status: 'error' })
+          setJobState({
+            status: 'error',
+            message: payload.error
+              ? `Solver failed: ${payload.error}`
+              : 'Solve finished but no output files found — check rpim_solver.log.',
+          })
+        }
+      } catch (scanErr) {
+        updateSimCase(simId, { status: 'error' })
+        setJobState({ status: 'error', message: `Could not verify output files: ${scanErr}` })
+      }
+    }).then((fn) => { cleanupListener = fn; return fn })
+
+    // ── Start the solver (invoke returns immediately) ─────────────────────────
     try {
       if (effectivePcprep) {
-        if (!sim.pcprepPath) updateSimCase(sim.id, { pcprepPath: effectivePcprep })
+        if (!sim.pcprepPath) updateSimCase(simId, { pcprepPath: effectivePcprep })
 
         setJobState({ status: 'running', message: `Preparing .pcsim for "${sim.name}"…` })
         const pcsimPath = await invoke<string>('write_pcsim_file', {
@@ -564,55 +624,48 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
             solder_h_mm: 0.30,
           },
         })
-        updateSimCase(sim.id, { pcsimPath })
-        setJobState({ status: 'running', message: `Solving "${sim.name}"…` })
-        await invoke('run_solver', { pcsimPath, sessionId: sid, simName })
+        updateSimCase(simId, { pcsimPath })
+        setJobState({ status: 'running', message: `"${sim.name}" solving in background…` })
+        // run_solver now returns immediately; result arrives via solver://done
+        await invoke('run_solver', { simId, pcsimPath, sessionId: sid, simName })
 
       } else if (importedCvgPath) {
-        setJobState({ status: 'running', message: `Auto-generating point cloud + solving "${sim.name}"…` })
-        await invoke('run_solver_auto', { cvgPath: importedCvgPath, sessionId: sid, simName })
+        setJobState({ status: 'running', message: `Auto-generating point cloud for "${sim.name}"…` })
+        // run_solver_auto runs rpim_pc synchronously (fast), then solver in background.
+        // It returns the pcprep path so we can show the body cloud right away.
+        const pcprepPath = await invoke<string>('run_solver_auto', {
+          simId, cvgPath: importedCvgPath, sessionId: sid, simName,
+        })
+        // Immediately load the pcprep so the point cloud appears while solver runs
+        if (pcprepPath) {
+          updateSimCase(simId, { pcprepPath })
+          useSimStore.getState().setPcprepPath(pcprepPath)
+          setJobState({ status: 'running', message: `"${sim.name}" solving in background — loading point cloud…` })
+          try {
+            const allNodes = await invoke<Array<{ x: number; y: number; z: number; bodyName: string; faceTag: string }>>(
+              'read_pcprep_all_nodes', { pcprepPath, maxNodes: 80000 }
+            )
+            if (allNodes?.length > 0) {
+              setPcprepNodes(allNodes)
+              setPcColorMode('body')
+              setPcVisible(true)
+            }
+          } catch { /* non-fatal */ }
+          setJobState({ status: 'running', message: `"${sim.name}" solving in background…` })
+        }
 
       } else {
-        throw new Error('No board file. Import an IPC-2581 file first.')
+        await listenerReady
+        cleanupListener?.()
+        updateSimCase(simId, { status: 'error' })
+        setJobState({ status: 'error', message: 'No board file — import an IPC-2581 file first.' })
+        return
       }
     } catch (err) {
-      // Log but don't bail — the solver may have written output before exiting non-zero.
-      console.warn('[handleSolve] Solver step error (scanning for output anyway):', err)
-    }
-
-    // ── Scan the session folder for actual output files ─────────────────────────
-    // This is authoritative: we don't rely on guessed paths or solver exit codes.
-    // The solver may have written fatigue.json + creep.pcres even if it exited 1.
-    try {
-      type SStatus = {
-        modelGlb: string | null; pcprep: string | null; thermalCsv: string | null
-        fatigueJson: string | null; creepPcres: string | null
-      }
-      setJobState({ status: 'running', message: 'Scanning for output files…' })
-      const status = await invoke<SStatus>('get_session_status', { sessionId: sid })
-
-      if (status.fatigueJson) {
-        const resultPath  = status.fatigueJson
-        const creepPath   = status.creepPcres ?? resultPath.replace('_solder_fatigue.json', '_creep.pcres')
-        const pcprepFound = status.pcprep ?? effectivePcprep
-
-        updateSimCase(sim.id, {
-          status: 'done',
-          resultPath,
-          creepPcresPath: creepPath,
-          ...(pcprepFound ? { pcprepPath: pcprepFound } : {}),
-        })
-        useSimStore.getState().setActiveResultSimId(sim.id)
-        setJobState({ status: 'done', message: `"${sim.name}" solved ✔` })
-        void loadResults(resultPath, creepPath, pcprepFound)
-
-      } else {
-        updateSimCase(sim.id, { status: 'error' })
-        setJobState({ status: 'error', message: 'Solve failed — no output files found. Check rpim_solver.log.' })
-      }
-    } catch (statusErr) {
-      updateSimCase(sim.id, { status: 'error' })
-      setJobState({ status: 'error', message: `Could not verify output files: ${statusErr}` })
+      await listenerReady
+      cleanupListener?.()
+      updateSimCase(simId, { status: 'error' })
+      setJobState({ status: 'error', message: String(err) })
     }
   }
 
