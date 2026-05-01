@@ -161,9 +161,10 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
       // section → gives us PCB layers + solder joints + components in one array.
       let allNodeCount = 0
       try {
-        const allNodes = await tauriInvoke('read_pcprep_all_nodes', { pcprepPath: status.pcprep }) as Array<{
-          x: number; y: number; z: number; bodyName: string; faceTag: string
-        }>
+        const allNodes = await tauriInvoke('read_pcprep_all_nodes', {
+          pcprepPath: status.pcprep,
+          maxNodes: 80000,   // cap IPC payload — 80k nodes is plenty for visualisation
+        }) as Array<{ x: number; y: number; z: number; bodyName: string; faceTag: string }>
         if (allNodes && allNodes.length > 0) {
           setPcprepNodes(allNodes)
           allNodeCount = allNodes.length

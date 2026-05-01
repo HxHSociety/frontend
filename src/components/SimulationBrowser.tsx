@@ -469,10 +469,10 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
   const setPcVisible    = useSimStore((s) => s.setPcVisible)
 
   // Load confirmed file paths into the store.
-  async function loadResults(resultPath: string, creepPcresPath: string, pcprepPath?: string) {
+  async function loadResults(resultPath: string, _creepPcresPath: string, pcprepPath?: string) {
     const store = useSimStore.getState()
 
-    // 1. Fatigue JSON → Results panel / FatigueTab
+    // 1. Fatigue JSON → Results panel / risk spheres
     try {
       const jsonStr = await invoke<string>('read_json_file', { path: resultPath })
       setFatigueData(JSON.parse(jsonStr) as FatigueData)
@@ -481,46 +481,50 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
       console.error('[loadResults] fatigue JSON failed:', resultPath, e)
     }
 
-    // 2. Trace nodes from pcprep (body / metal_fraction 3D view)
-    //    Always reload — handles both auto-solve (new pcprep) and explicit-generate
-    //    (path unchanged so TraceLoader won't re-fire, need to force it here).
+    // 2. Full-assembly structural nodes from .pcprep (body / face_tag view).
+    //    Cap at 80k nodes so the IPC payload stays fast even for large assemblies
+    //    (3.6M-node meshes serialised in full would hang the UI for minutes).
+    //    PCB layer nodes are always kept; solder/component nodes are stride-sampled.
     if (pcprepPath) {
+      store.setPcprepPath(pcprepPath)
+
+      // 2a. All-body nodes (body / face_tag colour mode)
+      try {
+        const allNodes = await invoke<Array<{ x: number; y: number; z: number; bodyName: string; faceTag: string }>>(
+          'read_pcprep_all_nodes', { pcprepPath, maxNodes: 80000 }
+        )
+        if (allNodes && allNodes.length > 0) {
+          setPcprepNodes(allNodes)
+        }
+      } catch (e) {
+        console.warn('[loadResults] pcprep all-nodes failed:', e)
+      }
+
+      // 2b. PCB trace nodes (metal_fraction colour mode — tiny, ~1k nodes)
       try {
         const raw = await invoke<Array<{ x: number; y: number; z: number; metalFraction: number; faceTag: string }>>(
           'read_trace_map', { pcprepPath }
         )
-        if (raw && raw.length > 0) {
-          setTraceNodes(raw)
-          store.setPcprepPath(pcprepPath)
-        }
+        if (raw && raw.length > 0) setTraceNodes(raw)
       } catch (e) {
         console.warn('[loadResults] trace nodes failed:', e)
       }
     }
 
-    // 3. Creep nodes → displacement + ΔW contour in 3D viewer
-    try {
-      type CreepRec = { type: 'creep'; nodeId: number; bodyName: string
-                        x: number; y: number; z: number
-                        uxUm: number; uyUm: number; uzUm: number
-                        magUm: number; dwMpa: number }
-      const recs = await invoke<CreepRec[]>('read_pcres', { path: creepPcresPath })
-      const nodes: CreepNode[] = recs
-        .filter((r): r is CreepRec => (r as any).type === 'creep')
-        .map((r) => ({
-          node_id: r.nodeId, body_name: r.bodyName,
-          x: r.x, y: r.y, z: r.z,
-          ux_um: r.uxUm, uy_um: r.uyUm, uz_um: r.uzUm,
-          mag_um: r.magUm, dw_mpa: r.dwMpa,
-        }))
-      setCreepNodes(nodes)
-      store.setCreepPcresPath(creepPcresPath)
-      setPcColorMode('displacement_mag')
+    // 3. Activate point cloud once data is ready.
+    //    NOTE: the full per-node creep contour (_creep.pcres, 3.6 M nodes) is NOT
+    //    loaded here — serialising millions of records over Tauri IPC would freeze
+    //    the UI.  The solder-joint risk colouring comes from the fatigue JSON
+    //    (step 1); the 3D body overlay comes from pcprepNodes (step 2).
+    //    A future "Load Contour" action can stream the .pcres in chunks if needed.
+    store.setCreepPcresPath(_creepPcresPath)   // persist path for later use
+
+    const st = useSimStore.getState()
+    const hasData = st.pcprepNodes.length > 0 || st.traceNodes.length > 0
+    if (hasData) {
+      const mode = st.pcprepNodes.length > 0 ? 'body' : 'metal_fraction'
+      setPcColorMode(mode)
       setPcVisible(true)
-    } catch (e) {
-      console.error('[loadResults] creep pcres failed:', creepPcresPath, e)
-      // Fallback: show metal_fraction if trace nodes were loaded
-      if (pcprepPath) { setPcColorMode('metal_fraction'); setPcVisible(true) }
     }
   }
 
