@@ -290,13 +290,15 @@ function MaterialDetail({
   const isSolder = mat.category === 'solder'
   const [editMode, setEditMode] = useState(false)
 
-  const overrides    = useSimStore((s) => s.materialOverrides[mat.id] ?? {})
-  const setOverride  = useSimStore((s) => s.setMaterialOverride)
+  // Return undefined (stable primitive) rather than {} (new object every render)
+  // to avoid the Zustand getSnapshot infinite-loop warning.
+  const overrides     = useSimStore((s) => s.materialOverrides[mat.id])
+  const setOverride   = useSimStore((s) => s.setMaterialOverride)
   const clearOverride = useSimStore((s) => s.clearMaterialOverride)
-  const isModified   = Object.keys(overrides).length > 0
+  const isModified    = overrides != null && Object.keys(overrides).length > 0
 
-  // Effective values: base library values merged with user overrides
-  const eff = { ...mat, ...overrides } as MaterialProps
+  // Effective values: base library values merged with user overrides (if any)
+  const eff = (overrides ? { ...mat, ...overrides } : mat) as MaterialProps
 
   function handleChange(field: string, value: number) {
     setOverride(mat.id, { [field]: value } as Partial<MaterialProps>)
