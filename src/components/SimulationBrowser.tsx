@@ -525,8 +525,9 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
     pending: '', running: '⏳', done: '✔', error: '✖',
   }
 
-  const importedCvgPath = useSimStore((s) => s.importedCvgPath)
-  const sessionId       = useSimStore((s) => s.sessionId)
+  const importedCvgPath   = useSimStore((s) => s.importedCvgPath)
+  const sessionId         = useSimStore((s) => s.sessionId)
+  const materialOverrides = useSimStore((s) => s.materialOverrides)
   const setPcprepNodes  = useSimStore((s) => s.setPcprepNodes)
   const setPcColorMode  = useSimStore((s) => s.setPcColorMode)
   const setPcVisible    = useSimStore((s) => s.setPcVisible)
@@ -557,17 +558,30 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
         if (!sim.pcprepPath) updateSimCase(simId, { pcprepPath: effectivePcprep })
 
         setJobState({ status: 'running', message: `Preparing .pcsim for "${sim.name}"…` })
+        // Serialize material overrides: convert numeric keys to string IDs
+        const matOverridesForPcsim: Record<string, Record<string, number>> = {}
+        for (const [idNum, props] of Object.entries(materialOverrides)) {
+          const flat: Record<string, number> = {}
+          for (const [k, v] of Object.entries(props as Record<string, number>)) {
+            flat[k.toUpperCase()] = v
+          }
+          if (Object.keys(flat).length > 0) matOverridesForPcsim[idNum] = flat
+        }
+
         const pcsimPath = await invoke<string>('write_pcsim_file', {
           params: {
-            session_id:  sid,
-            sim_name:    simName,
-            pcprep_path: effectivePcprep,
-            ambient_c:   sim.ambientTemp_c,
-            curve_name:  sim.standardKey ?? 'user-profile',
-            profile_pts: sim.profile.map((p) => [p.time_min, p.temp_c]),
-            n_cycles:    sim.nCycles,
-            pad_d_mm:    sim.padDiameter_mm  ?? 0.5,
-            solder_h_mm: sim.solderHeight_mm ?? 0.30,
+            session_id:          sid,
+            sim_name:            simName,
+            pcprep_path:         effectivePcprep,
+            ambient_c:           sim.ambientTemp_c,
+            curve_name:          sim.standardKey ?? 'user-profile',
+            profile_pts:         sim.profile.map((p) => [p.time_min, p.temp_c]),
+            n_cycles:            sim.nCycles,
+            pad_d_mm:            sim.padDiameter_mm  ?? 0.5,
+            solder_h_mm:         sim.solderHeight_mm ?? 0.30,
+            solder_alloy:        sim.solderMaterial  ?? 'SAC305',
+            material_overrides:  Object.keys(matOverridesForPcsim).length > 0
+                                   ? matOverridesForPcsim : null,
           },
         })
         updateSimCase(simId, { pcsimPath })
