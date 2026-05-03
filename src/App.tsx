@@ -7,6 +7,7 @@ import Viewer3D   from './components/Viewer3D'
 import ResultsPanel from './components/ResultsPanel'
 import MenuBar    from './components/MenuBar'
 import { useSimStore, type FatigueData } from './stores/simStore'
+import { useUpdateCheck } from './hooks/useUpdateCheck'
 
 // ─── Error boundary ───────────────────────────────────────────────────────────
 // Catches any render-time exception in the subtree and shows a recovery UI
@@ -149,6 +150,8 @@ export default function App() {
     setThermalCsvPath,
   } = useSimStore()
   const [isNewProject, setIsNewProject] = useState<boolean | null>(null)
+  const { newVersion } = useUpdateCheck()
+  const [updateDismissed, setUpdateDismissed] = useState(false)
 
   // ── Startup: restore last session ──────────────────────────────────────────
   useEffect(() => {
@@ -344,6 +347,28 @@ export default function App() {
     <AppErrorBoundary>
       <div className="flex flex-col w-screen h-screen bg-[#0d0d1a] overflow-hidden">
         <NotTauriWarning />
+        {newVersion && !updateDismissed && (
+          <div className="flex items-center justify-between px-4 py-1.5 bg-violet-700/90 text-white text-xs shrink-0 z-50">
+            <span>
+              🚀 ElectroniX <strong>{newVersion}</strong> is available —{' '}
+              <a
+                href={`https://github.com/electronix-app/ElectroniX/releases/latest`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-2 hover:text-violet-200"
+              >
+                Download update
+              </a>
+            </span>
+            <button
+              onClick={() => setUpdateDismissed(true)}
+              className="ml-4 text-white/60 hover:text-white leading-none"
+              aria-label="Dismiss update notification"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         <MenuBar onNew={handleNew} onImport={handleImport} />
         <Toolbar />
         <div className="flex flex-1 overflow-hidden">
