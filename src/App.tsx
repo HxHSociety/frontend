@@ -352,7 +352,7 @@ export default function App() {
             <span>
               🚀 ElectroniX <strong>{newVersion}</strong> is available —{' '}
               <a
-                href={`https://github.com/electronix-app/ElectroniX/releases/latest`}
+                href={`https://github.com/Solaris/ElectroniX/releases/latest`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="underline underline-offset-2 hover:text-violet-200"
