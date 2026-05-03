@@ -19,6 +19,7 @@
  */
 
 import { useRef, useEffect, useMemo } from 'react'
+import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { useSimStore } from '../stores/simStore'
 import { bodyHue } from '../utils/parseThermalCsv'
@@ -190,6 +191,8 @@ export default function PointCloudLayer() {
   const {
     pcNodes, traceNodes, pcprepNodes, creepNodes,
     pcVisible, pcColorMode, pcPointSize,
+    animationT, animationPlaying, dispAmplification,
+    setAnimationT,
   } = useSimStore()
 
   const geoRef    = useRef<THREE.BufferGeometry>(null)
@@ -291,10 +294,112 @@ export default function PointCloudLayer() {
     if (pointsRef.current) pointsRef.current.visible = pcVisible
   }, [pcVisible])
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // ── Displacement animation engine ─────────────────────────────────────────
+  //
+  // Strategy: pre-compute REST positions and DISPLACEMENT vectors in refs
+  // (separate Float32Arrays).  useFrame updates the live position buffer each
+  // frame by blending  pos = rest + animVal * disp * scale, where animVal
+  // follows a smooth sin(t·π) 0→1→0 envelope over the playback cycle.
+  //
+  // ALL hot-path state lives in refs to avoid causing React re-renders on
+  // every animation frame.  Zustand animationT is updated at ~10 fps
+  // (every 6 frames) purely for the scrubber UI in AnimationControls.
+  // ══════════════════════════════════════════════════════════════════════════
+
+  // Hot-path refs (never cause re-renders)
+  const localTRef        = useRef(0)        // current cycle position 0–1
+  const localPlayRef     = useRef(false)    // is the animation running?
+  const localScaleRef    = useRef(200)      // amplification factor
+  const restPosRef       = useRef<Float32Array | null>(null)   // node rest positions
+  const dispVecRef       = useRef<Float32Array | null>(null)   // displacement vectors (mm)
+  const frameCountRef    = useRef(0)        // frame counter for throttled store sync
+  const isCreepModeRef   = useRef(isCreepMode)
+  const pcVisibleRef     = useRef(pcVisible)
+
+  // Sync render-time values → refs (so useFrame closure always has latest values)
+  useEffect(() => { isCreepModeRef.current   = isCreepMode   }, [isCreepMode])
+  useEffect(() => { pcVisibleRef.current     = pcVisible     }, [pcVisible])
+  useEffect(() => { localPlayRef.current     = animationPlaying }, [animationPlaying])
+  useEffect(() => { localScaleRef.current    = dispAmplification }, [dispAmplification])
+
+  // Sync external scrubber → local ref.
+  // Guard: skip this when playing (the store updates come from useFrame itself,
+  // not from the user, so we must NOT feed them back to localT).
+  useEffect(() => {
+    if (!animationPlaying) {
+      localTRef.current = animationT
+    }
+  }, [animationT, animationPlaying])
+
+  // Pre-compute REST positions + DISPLACEMENT vectors from creepNodes.
+  // Positions in the .pcres file are in mm; displacements are in µm → convert to mm.
+  useEffect(() => {
+    if (creepNodes.length === 0) {
+      restPosRef.current = null
+      dispVecRef.current = null
+      return
+    }
+    const n    = creepNodes.length
+    const rest = new Float32Array(n * 3)
+    const disp = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      rest[i * 3]     = creepNodes[i].x
+      rest[i * 3 + 1] = creepNodes[i].y
+      rest[i * 3 + 2] = creepNodes[i].z
+      disp[i * 3]     = creepNodes[i].ux_um * 0.001   // µm → mm
+      disp[i * 3 + 1] = creepNodes[i].uy_um * 0.001
+      disp[i * 3 + 2] = creepNodes[i].uz_um * 0.001
+    }
+    restPosRef.current = rest
+    dispVecRef.current = disp
+  }, [creepNodes])
+
+  // Animation loop — runs every frame inside the R3F render loop.
+  // Only modifies the GPU buffer; never touches React/Zustand state in the
+  // hot path (except a throttled animationT write for the scrubber).
+  useFrame((_, delta) => {
+    const geo  = geoRef.current
+    const rest = restPosRef.current
+    const disp = dispVecRef.current
+    // Only active for creep/displacement modes with loaded data
+    if (!geo || !rest || !disp || !pcVisibleRef.current || !isCreepModeRef.current) return
+
+    // Advance cycle position when playing (speed: 1 full cycle / 2.5 s)
+    if (localPlayRef.current) {
+      localTRef.current = (localTRef.current + delta * 0.4) % 1.0
+      // Sync back to store at ~10 fps for the scrubber UI (not every frame)
+      frameCountRef.current++
+      if (frameCountRef.current % 6 === 0) {
+        setAnimationT(localTRef.current)
+      }
+    }
+
+    // Smooth envelope: sin(t·π) gives 0 → peak → 0 over one cycle,
+    // mimicking the board going from ambient → hot peak → back to ambient.
+    const animVal = Math.sin(localTRef.current * Math.PI)
+    const scale   = localScaleRef.current
+
+    // Write displaced positions directly into the live GPU buffer
+    const posAttr = geo.attributes.position as THREE.BufferAttribute | undefined
+    if (!posAttr) return
+    const arr = posAttr.array as Float32Array
+    const n   = rest.length / 3
+    for (let i = 0; i < n; i++) {
+      arr[i * 3]     = rest[i * 3]     + animVal * disp[i * 3]     * scale
+      arr[i * 3 + 1] = rest[i * 3 + 1] + animVal * disp[i * 3 + 1] * scale
+      arr[i * 3 + 2] = rest[i * 3 + 2] + animVal * disp[i * 3 + 2] * scale
+    }
+    posAttr.needsUpdate = true
+    // Note: computeBoundingSphere() is intentionally skipped here for performance.
+    // frustumCulled={false} on the <points> element ensures the cloud is always
+    // rendered regardless of the (possibly stale) bounding sphere.
+  })
+
   if (activeCount === 0) return null
 
   return (
-    <points ref={pointsRef} visible={pcVisible} renderOrder={999}>
+    <points ref={pointsRef} visible={pcVisible} renderOrder={999} frustumCulled={false}>
       <bufferGeometry ref={geoRef} />
       <pointsMaterial
         vertexColors

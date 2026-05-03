@@ -108,6 +108,11 @@ export interface SimulationCase {
   profile:      ThermalProfilePoint[]
   nCycles:      number
   status:       SimStatus
+  // ── Material / geometry overrides ──────────────────────────────────────────
+  solderMaterial?:  string        // 'SAC305' | 'SAC405' | 'SnPb37' (default: 'SAC305')
+  padDiameter_mm?:  number        // solder pad diameter [mm] (default: 0.5)
+  solderHeight_mm?: number        // solder joint height [mm] (default: 0.30)
+  // ── File paths ─────────────────────────────────────────────────────────────
   outDir?:      string            // absolute path to results folder
   pcprepPath?:  string
   pcsimPath?:   string            // path to the written .pcsim load deck
@@ -258,15 +263,20 @@ interface SimState {
   hideAll:          (allMeshNames: string[]) => void
 
   // ── Material browser ──
-  rpimConfig:    RpimConfig | null
-  pcprepPath:    string | null
-  modelPath:     string | null
-  fatiguePath:   string | null
-  thermalCsvPath: string | null
-  creepPcresPath: string | null
+  rpimConfig:       RpimConfig | null
+  pcprepPath:       string | null
+  modelPath:        string | null
+  fatiguePath:      string | null
+  thermalCsvPath:   string | null
+  creepPcresPath:   string | null
+  /** Per-material property overrides keyed by material id. Stored locally; applied
+   *  when new simulations are created so users can tune Anand/CTE values. */
+  materialOverrides: Record<number, Partial<import('../data/materialLibrary').MaterialProps>>
 
-  setRpimConfig: (cfg: RpimConfig | null) => void
-  setPcprepPath: (p: string | null) => void
+  setRpimConfig:       (cfg: RpimConfig | null) => void
+  setPcprepPath:       (p: string | null) => void
+  setMaterialOverride: (id: number, patch: Partial<import('../data/materialLibrary').MaterialProps>) => void
+  clearMaterialOverride: (id: number) => void
   setModelPath:  (p: string | null) => void
   setFatiguePath: (p: string | null) => void
   setThermalCsvPath: (p: string | null) => void
@@ -292,6 +302,17 @@ interface SimState {
   setPcPointSize:     (size: number) => void
   setPcLoading:       (v: boolean) => void
   setPcError:         (err: string | null) => void
+
+  // ── Displacement animation ────────────────────────────────────────────────
+  // animationT   : 0–1 position within one cycle (sin-mapped to displacement)
+  // dispAmplification : visual scale factor; real µm displacements are tiny,
+  //                    so we multiply to make deformation perceptible on screen.
+  animationT:             number
+  animationPlaying:       boolean
+  dispAmplification:      number
+  setAnimationT:          (t: number) => void
+  setAnimationPlaying:    (v: boolean) => void
+  setDispAmplification:   (s: number) => void
 
   // ── Global reset (File → New / Import starts fresh) ──
 
@@ -385,8 +406,13 @@ export const useSimStore = create<SimState>((set) => ({
   fatiguePath: null,
   thermalCsvPath: null,
   creepPcresPath: null,
+  materialOverrides: {},
   setRpimConfig: (cfg) => set({ rpimConfig: cfg }),
   setPcprepPath: (p)   => set({ pcprepPath: p }),
+  setMaterialOverride: (id, patch) =>
+    set((s) => ({ materialOverrides: { ...s.materialOverrides, [id]: { ...s.materialOverrides[id], ...patch } } })),
+  clearMaterialOverride: (id) =>
+    set((s) => { const o = { ...s.materialOverrides }; delete o[id]; return { materialOverrides: o } }),
   setModelPath:  (p)   => set({ modelPath: p }),
   setFatiguePath: (p)   => set({ fatiguePath: p }),
   setThermalCsvPath: (p) => set({ thermalCsvPath: p }),
@@ -399,7 +425,7 @@ export const useSimStore = create<SimState>((set) => ({
   creepNodes:     [],
   pcVisible:      false,
   pcColorMode:    'body',
-  pcPointSize:    10,
+  pcPointSize:    2,
   pcLoading:      false,
   pcError:        null,
 
@@ -412,6 +438,14 @@ export const useSimStore = create<SimState>((set) => ({
   setPcPointSize:    (size)  => set({ pcPointSize: size }),
   setPcLoading:      (v)     => set({ pcLoading: v }),
   setPcError:        (err)   => set({ pcError: err, pcLoading: false }),
+
+  // ── Displacement animation ──
+  animationT:           0,
+  animationPlaying:     false,
+  dispAmplification:    200,
+  setAnimationT:        (t) => set({ animationT: t }),
+  setAnimationPlaying:  (v) => set({ animationPlaying: v }),
+  setDispAmplification: (s) => set({ dispAmplification: s }),
 
   // ── Global reset ─────────────────────────────────────────────────────────────
   resetAll: () => set({
@@ -440,14 +474,18 @@ export const useSimStore = create<SimState>((set) => ({
     fatiguePath:       null,
     thermalCsvPath:    null,
     creepPcresPath:    null,
+    materialOverrides: {},
     pcNodes:           [],
     traceNodes:        [],
     pcprepNodes:       [],
     creepNodes:        [],
     pcVisible:         false,
     pcColorMode:       'body',
-    pcPointSize:       10,
+    pcPointSize:       2,
     pcLoading:         false,
     pcError:           null,
+    animationT:        0,
+    animationPlaying:  false,
+    dispAmplification: 200,
   }),
 }))

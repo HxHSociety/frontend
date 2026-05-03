@@ -1,11 +1,12 @@
 import { useState, useEffect, Component, type ReactNode, type ErrorInfo } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import Toolbar    from './components/Toolbar'
 import LeftPanel  from './components/LeftPanel'
 import Viewer3D   from './components/Viewer3D'
 import ResultsPanel from './components/ResultsPanel'
 import MenuBar    from './components/MenuBar'
-import { useSimStore } from './stores/simStore'
+import { useSimStore, type FatigueData } from './stores/simStore'
 
 // ─── Error boundary ───────────────────────────────────────────────────────────
 // Catches any render-time exception in the subtree and shows a recovery UI
@@ -73,18 +74,83 @@ function NotTauriWarning() {
   )
 }
 
+// ─── Shared result-loading helper ─────────────────────────────────────────────
+// Loads fatigue JSON + pcprep point cloud into the store.
+// Called both from the solver://done handler and from the startup restore.
+// Uses useSimStore.getState() throughout so it is safe to call from any context
+// (no stale React closure can affect it).
+
+export async function loadResultsIntoStore(
+  resultPath:  string,
+  creepPath:   string,
+  pcprepPath?: string | null,
+): Promise<void> {
+  const store = useSimStore.getState()
+
+  // 1. Fatigue JSON → fills fatigueData → makes hasResults = true
+  if (resultPath) {
+    try {
+      const jsonStr = await invoke<string>('read_json_file', { path: resultPath })
+      store.setFatigueData(JSON.parse(jsonStr) as FatigueData)
+      store.setFatiguePath(resultPath)
+    } catch (e) {
+      console.error('[loadResults] fatigue JSON read failed:', resultPath, e)
+    }
+  }
+
+  // 2. Full-assembly point cloud (capped at 80k nodes for IPC speed)
+  if (pcprepPath) {
+    // Load data FIRST — setting pcprepPath triggers TraceLoader in Viewer3D, which
+    // would race against these explicit loads and potentially overwrite the color mode
+    // we set below.  By setting the path only after data is already in the store,
+    // TraceLoader fires into a fully-populated store and its guard condition
+    // (!fatigueData && creepNodes.length === 0) correctly stays false.
+    try {
+      const allNodes = await invoke<Array<{
+        x: number; y: number; z: number; bodyName: string; faceTag: string
+      }>>('read_pcprep_all_nodes', { pcprepPath, maxNodes: 80000 })
+      if (allNodes && allNodes.length > 0) {
+        store.setPcprepNodes(allNodes)
+      }
+    } catch (e) {
+      console.warn('[loadResults] read_pcprep_all_nodes failed:', e)
+    }
+
+    // PCB trace nodes (metal-fraction colour mode, tiny ~1 k nodes)
+    try {
+      const raw = await invoke<Array<{
+        x: number; y: number; z: number; metalFraction: number; faceTag: string
+      }>>('read_trace_map', { pcprepPath })
+      if (raw && raw.length > 0) store.setTraceNodes(raw)
+    } catch { /* non-fatal */ }
+
+    // Set path last — TraceLoader will now fire into an already-populated store
+    store.setPcprepPath(pcprepPath)
+  }
+
+  // 3. Persist the creep path; activate the point cloud viewer
+  // setCreepPcresPath is set AFTER all other data is loaded so that when
+  // CreepLoader fires it sees a fully-initialised store.
+  if (creepPath) store.setCreepPcresPath(creepPath)
+  const st = useSimStore.getState()
+  const hasData = st.pcprepNodes.length > 0 || st.traceNodes.length > 0
+  if (hasData) {
+    store.setPcColorMode(st.pcprepNodes.length > 0 ? 'body' : 'metal_fraction')
+    store.setPcVisible(true)
+  }
+}
+
 export default function App() {
   const {
     setSessionId,
     setSessionDirs,
     setModelPath,
-    setPcprepPath,
     setFatiguePath,
     setThermalCsvPath,
-    setCreepPcresPath,
   } = useSimStore()
   const [isNewProject, setIsNewProject] = useState<boolean | null>(null)
 
+  // ── Startup: restore last session ──────────────────────────────────────────
   useEffect(() => {
     const startup = async () => {
       try {
@@ -102,18 +168,45 @@ export default function App() {
             setModelPath(status.modelGlb)
             setIsNewProject(false)
 
-            if (status.pcprep) {
-              setPcprepPath(status.pcprep)
-            }
-            if (status.thermalCsv) {
-              setThermalCsvPath(status.thermalCsv)
-            }
+            // Set paths that drive simple loaders or are read directly by sub-components.
+            // pcprepPath and creepPcresPath are intentionally NOT set here — they are
+            // set inside loadResultsIntoStore AFTER their node data is loaded, so that
+            // TraceLoader and CreepLoader fire into an already-populated store and cannot
+            // race with the explicit loads below.
+            if (status.thermalCsv)  { setThermalCsvPath(status.thermalCsv) }
+            if (status.fatigueJson) { setFatiguePath(status.fatigueJson) }
+
+            // Restore actual data so ResultsPanel + point cloud appear immediately.
+            // Paths alone don't populate fatigueData / pcprepNodes; those must be
+            // loaded explicitly for hasResults to flip to true.
             if (status.fatigueJson) {
-              setFatiguePath(status.fatigueJson)
+              const creep = status.creepPcres
+                ?? status.fatigueJson.replace('_solder_fatigue.json', '_creep.pcres')
+              await loadResultsIntoStore(status.fatigueJson, creep, status.pcprep)
+
+              // Synthetic sim-case so the SimulationBrowser shows previous results
+              const store = useSimStore.getState()
+              if (store.simCases.length === 0) {
+                const restoredId = `restored-${session.sessionId}`
+                store.addSimCase({
+                  id:             restoredId,
+                  name:           'Restored results',
+                  type:           'standard',
+                  ambientTemp_c:  25,
+                  profile:        [],
+                  nCycles:        5,
+                  status:         'done',
+                  resultPath:     status.fatigueJson,
+                  pcprepPath:     status.pcprep    ?? undefined,
+                  creepPcresPath: status.creepPcres ?? undefined,
+                })
+                store.setActiveResultSimId(restoredId)
+              }
+            } else if (status.pcprep) {
+              // Session has a point cloud but no solve results yet — show the body cloud
+              await loadResultsIntoStore('', '', status.pcprep).catch(() => {})
             }
-            if (status.creepPcres) {
-              setCreepPcresPath(status.creepPcres)
-            }
+
           } else {
             setIsNewProject(true)
           }
@@ -126,7 +219,93 @@ export default function App() {
       }
     }
     startup()
-  }, [setSessionId, setSessionDirs, setModelPath, setPcprepPath, setFatiguePath, setThermalCsvPath, setCreepPcresPath])
+  }, [setSessionId, setSessionDirs, setModelPath, setFatiguePath, setThermalCsvPath])
+
+  // ── Permanent solver://done listener ───────────────────────────────────────
+  // Lives in App (always mounted) so it is never affected by child component
+  // unmounts (e.g. left-panel collapse, tab switches).  Uses getState() for
+  // every store read/write — zero stale-closure risk.
+  useEffect(() => {
+    type DonePayload = {
+      simId: string; sessionId: string
+      fatiguePath?: string; pcprepPath?: string; error?: string
+    }
+
+    const unlisten = listen<DonePayload>('solver://done', async (event) => {
+      const { simId, sessionId, fatiguePath, pcprepPath: evtPcprep, error } = event.payload
+      console.log('[App] solver://done received:', event.payload)
+
+      const store = useSimStore.getState()
+      const simCase = store.simCases.find((c) => c.id === simId)
+
+      if (!simCase) {
+        console.warn('[App] solver://done: no matching sim case for simId:', simId, '— known ids:', store.simCases.map((c) => c.id))
+        return
+      }
+
+      if (error) {
+        console.warn('[App] solver//done: solver reported error:', error)
+        store.updateSimCase(simId, { status: 'error' })
+        store.setJobState({ status: 'error', message: `Solver failed: ${error}` })
+        return
+      }
+
+      // ── Scan the session directory as the authoritative source of truth ──
+      try {
+        type SStatus = {
+          modelGlb: string|null; pcprep: string|null; thermalCsv: string|null
+          fatigueJson: string|null; creepPcres: string|null
+        }
+        store.setJobState({ status: 'running', message: 'Loading results…' })
+        const status = await invoke<SStatus>('get_session_status', { sessionId })
+        console.log('[App] solver//done: session status:', status)
+
+        const resultPath  = status.fatigueJson ?? fatiguePath ?? null
+        const pcprepFound = status.pcprep ?? evtPcprep ?? simCase.pcprepPath ?? store.pcprepPath ?? null
+
+        if (!resultPath) {
+          store.updateSimCase(simId, { status: 'error' })
+          store.setJobState({
+            status: 'error',
+            message: 'Solve finished but no output files found — check rpim_solver.log.',
+          })
+          return
+        }
+
+        const creepPath = status.creepPcres
+          ?? resultPath.replace('_solder_fatigue.json', '_creep.pcres')
+
+        // ── Load data FIRST so fatigueData is set before hasResults flips ──
+        // If we mark status:'done' first, ResultsPanel mounts with an empty
+        // store, defaults to the 'nonlinear' (CreepTab), and that tab's own
+        // useEffect then loads BOTH fatigue + creep — pinning the UI on
+        // CreepTab and hiding the Fatigue summary the user is looking for.
+        // Loading first means ResultsPanel only mounts once fatigueData is
+        // ready, so availableSets = ['fatigue'] and FatigueTab opens directly.
+        await loadResultsIntoStore(resultPath, creepPath, pcprepFound)
+
+        // Wire up the sim case now that data is in the store
+        store.updateSimCase(simId, {
+          status: 'done',
+          resultPath,
+          creepPcresPath: creepPath,
+          ...(pcprepFound ? { pcprepPath: pcprepFound } : {}),
+        })
+        store.setActiveResultSimId(simId)
+        store.setJobState({ status: 'done', message: `"${simCase.name}" solved ✔` })
+
+      } catch (scanErr) {
+        console.error('[App] solver://done: scan/load failed:', scanErr)
+        useSimStore.getState().updateSimCase(simId, { status: 'error' })
+        useSimStore.getState().setJobState({
+          status: 'error',
+          message: `Could not load results: ${scanErr}`,
+        })
+      }
+    }).then((fn) => fn)
+
+    return () => { void unlisten.then((fn) => fn()) }
+  }, [])   // runs once on mount, never re-registers
 
   // Results panel appears when solver output is available or a simulation has finished.
   const hasResults = useSimStore(

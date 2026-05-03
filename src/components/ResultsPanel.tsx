@@ -431,7 +431,9 @@ function CreepTab() {
 type ResultSet = 'nonlinear' | 'fatigue'
 
 export default function ResultsPanel() {
-  const [activeResultSet, setActiveResultSet] = useState<ResultSet>('nonlinear')
+  // Default to 'fatigue' — the Solder Fatigue summary is the primary result.
+  // 'nonlinear' (Creep) is secondary; the user can switch to it via the dropdown.
+  const [activeResultSet, setActiveResultSet] = useState<ResultSet>('fatigue')
 
   // Available result sets depend on what data is loaded
   const fatigueData  = useSimStore((s) => s.fatigueData)

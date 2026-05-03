@@ -228,7 +228,7 @@ export default function Toolbar() {
             <input
               type="range"
               min={1}
-              max={6}
+              max={20}
               step={0.5}
               value={pcPointSize}
               onChange={(e) => setPcPointSize(parseFloat(e.target.value))}

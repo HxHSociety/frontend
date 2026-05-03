@@ -126,7 +126,63 @@ export const MATERIAL_LIBRARY: MaterialProps[] = [
     anand_h0_mpa: 0, anand_shat_mpa: 0, anand_n: 0, anand_a: 0,
     darveaux_k1: 0, darveaux_k2: 0, darveaux_k3: 0, darveaux_k4: 0,
   },
+  {
+    // SAC405 — Sn95.5-Ag4.0-Cu0.5.  Higher silver content than SAC305 gives
+    // better isothermal fatigue resistance.  Anand params from Clech (2004) /
+    // Syed (2004) calibrated against ATC data.
+    id: 6, name: 'SAC405', category: 'solder',
+    density_kg_m3: 7440,
+    ex_gpa: 52, ey_gpa: 52, ez_gpa: 52,
+    nu_xy: 0.40, nu_yz: 0.40, nu_xz: 0.40, g_gpa: g(52, 0.40),
+    cte_x_ppm_k: 20.5, cte_y_ppm_k: 20.5, cte_z_ppm_k: 20.5,
+    k_w_mk: 57, cp_j_kgk: 230,
+    conductivity_s_m: 0, er: 1, loss_tangent: 0,
+    anand_s0_mpa:   1.80,
+    anand_q_r_k:    11090.0,
+    anand_a_s:      3.0e6,
+    anand_xi:       13.0,
+    anand_m:        0.342,
+    anand_h0_mpa:   3461.0,
+    anand_shat_mpa: 58.0,
+    anand_n:        0.008,
+    anand_a:        1.50,
+    // Darveaux (2004) calibrated for SAC405 ΔW in MPa
+    darveaux_k1:    20.5,
+    darveaux_k2:    -1.30,
+    darveaux_k3:    0.200,
+    darveaux_k4:    1.32,
+  },
+  {
+    // SnPb37 — Sn63-Pb37 eutectic (63/37).  Legacy leaded solder still used
+    // for rework and in defence/aerospace applications exempt from RoHS.
+    // Anand params from Pao (1992) / Darveaux (1994).
+    id: 7, name: 'SnPb37', category: 'solder',
+    density_kg_m3: 8400,
+    ex_gpa: 33, ey_gpa: 33, ez_gpa: 33,
+    nu_xy: 0.40, nu_yz: 0.40, nu_xz: 0.40, g_gpa: g(33, 0.40),
+    cte_x_ppm_k: 24.7, cte_y_ppm_k: 24.7, cte_z_ppm_k: 24.7,
+    k_w_mk: 50, cp_j_kgk: 168,
+    conductivity_s_m: 0, er: 1, loss_tangent: 0,
+    anand_s0_mpa:   12.41,
+    anand_q_r_k:    9400.0,
+    anand_a_s:      4.0e6,
+    anand_xi:       7.0,
+    anand_m:        0.182,
+    anand_h0_mpa:   1723.0,
+    anand_shat_mpa: 58.9,
+    anand_n:        0.0072,
+    anand_a:        1.17,
+    // Darveaux (1994) for SnPb eutectic
+    darveaux_k1:    11.0,
+    darveaux_k2:    -1.0,
+    darveaux_k3:    0.098,
+    darveaux_k4:    1.06,
+  },
 ]
+
+// ── Solder alloy catalogue (subset of MATERIAL_LIBRARY for dropdowns) ─────────
+export const SOLDER_ALLOYS: MaterialProps[] =
+  MATERIAL_LIBRARY.filter((m) => m.category === 'solder')
 
 // ── Body catalogue entry (matches rpim_config.json "bodies" array) ────────────
 export interface RpimBodyEntry {

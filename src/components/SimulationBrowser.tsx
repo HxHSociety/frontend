@@ -5,14 +5,13 @@ import {
   useSimStore,
   type SimulationCase,
   type ThermalProfilePoint,
-  type CreepNode,
-  type FatigueData,
 } from '../stores/simStore'
 import {
   STANDARDS_BY_CATEGORY,
   getStandard,
   buildProfile,
 } from '../data/thermalStandards'
+import { SOLDER_ALLOYS } from '../data/materialLibrary'
 
 // ─── Inline SVG icons ─────────────────────────────────────────────────────────
 
@@ -131,11 +130,14 @@ function NewSimDialog({
   onConfirm: (c: Omit<SimulationCase, 'id' | 'status'>) => void
   onClose:   () => void
 }) {
-  const existingCount = useSimStore((s) => s.simCases.length)
-  const [stdKey,   setStdKey]   = useState(simType === 'standard' ? 'JEDEC-B' : '')
-  const [name,     setName]     = useState('')
-  const [ambient,  setAmbient]  = useState(25)
-  const [nCycles,  setNCycles]  = useState(1000)
+  const existingCount  = useSimStore((s) => s.simCases.length)
+  const [stdKey,       setStdKey]       = useState(simType === 'standard' ? 'JEDEC-B' : '')
+  const [name,         setName]         = useState('')
+  const [ambient,      setAmbient]      = useState(25)
+  const [nCycles,      setNCycles]      = useState(5)
+  const [solderAlloy,  setSolderAlloy]  = useState('SAC305')
+  const [padDiam,      setPadDiam]      = useState(0.5)
+  const [solderHeight, setSolderHeight] = useState(0.30)
 
   // User-defined tabular input
   const [udRows, setUdRows] = useState<ThermalProfilePoint[]>([
@@ -164,11 +166,14 @@ function NewSimDialog({
   function handleConfirm() {
     onConfirm({
       name,
-      type:         simType,
-      standardKey:  simType === 'standard' ? stdKey : undefined,
-      ambientTemp_c: ambient,
+      type:            simType,
+      standardKey:     simType === 'standard' ? stdKey : undefined,
+      ambientTemp_c:   ambient,
       profile,
       nCycles,
+      solderMaterial:  solderAlloy,
+      padDiameter_mm:  padDiam,
+      solderHeight_mm: solderHeight,
     })
     onClose()
   }
@@ -249,13 +254,73 @@ function NewSimDialog({
             />
           </div>
           <div>
-            <label className="block text-white/60 text-xs uppercase tracking-wider mb-1">
-              No. of cycles
+            <label
+              className="block text-white/60 text-xs uppercase tracking-wider mb-1"
+              title="ODE integration cycles — ΔW/cycle stabilises after 3–5 cycles for SAC305 (Anand shakedown). 5 gives the same result as 1000 but ~200× faster."
+            >
+              ODE cycles
+              <span className="ml-1 text-white/30 normal-case tracking-normal">(5 = fast &amp; accurate)</span>
             </label>
-            <input type="number" step="100" min="1" value={nCycles}
+            <input type="number" step="1" min="1" value={nCycles}
               onChange={(e) => setNCycles(Number(e.target.value))}
               className="w-full bg-[#0f0f1a] border border-white/20 rounded px-3 py-1.5 text-white text-sm"
             />
+          </div>
+        </div>
+
+        {/* Solder alloy + geometry */}
+        <div className="mb-4">
+          <label className="block text-white/60 text-xs uppercase tracking-wider mb-2">
+            Solder Alloy &amp; Joint Geometry
+          </label>
+          <div className="grid grid-cols-3 gap-2">
+            <div className="col-span-3">
+              <div className="flex gap-1.5 flex-wrap">
+                {SOLDER_ALLOYS.map((a) => (
+                  <button
+                    key={a.name}
+                    onClick={() => setSolderAlloy(a.name)}
+                    title={`CTE ${a.cte_x_ppm_k} ppm/K · E ${a.ex_gpa} GPa`}
+                    className={`px-3 py-1 rounded text-xs font-medium border transition-colors ${
+                      solderAlloy === a.name
+                        ? 'bg-yellow-500/30 border-yellow-400/60 text-yellow-200'
+                        : 'bg-white/5 border-white/15 text-white/55 hover:bg-white/10 hover:text-white/80'
+                    }`}
+                  >
+                    {a.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="block text-white/45 text-[10px] uppercase tracking-wider mb-1">
+                Pad ⌀ (mm)
+              </label>
+              <input type="number" step="0.01" min="0.1" value={padDiam}
+                onChange={(e) => setPadDiam(Number(e.target.value))}
+                className="w-full bg-[#0f0f1a] border border-white/20 rounded px-2 py-1.5 text-white text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-white/45 text-[10px] uppercase tracking-wider mb-1">
+                Joint height (mm)
+              </label>
+              <input type="number" step="0.01" min="0.05" value={solderHeight}
+                onChange={(e) => setSolderHeight(Number(e.target.value))}
+                className="w-full bg-[#0f0f1a] border border-white/20 rounded px-2 py-1.5 text-white text-sm"
+              />
+            </div>
+            <div className="flex items-end pb-1.5">
+              {(() => {
+                const alloy = SOLDER_ALLOYS.find((a) => a.name === solderAlloy)
+                return alloy ? (
+                  <span className="text-white/30 text-[10px] leading-tight">
+                    CTE {alloy.cte_x_ppm_k} ppm/K<br />
+                    E {alloy.ex_gpa} GPa
+                  </span>
+                ) : null
+              })()}
+            </div>
           </div>
         </div>
 
@@ -462,73 +527,14 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
 
   const importedCvgPath = useSimStore((s) => s.importedCvgPath)
   const sessionId       = useSimStore((s) => s.sessionId)
-  const setCreepNodes   = useSimStore((s) => s.setCreepNodes)
-  const setFatigueData  = useSimStore((s) => s.setFatigueData)
-  const setTraceNodes   = useSimStore((s) => s.setTraceNodes)
   const setPcprepNodes  = useSimStore((s) => s.setPcprepNodes)
   const setPcColorMode  = useSimStore((s) => s.setPcColorMode)
   const setPcVisible    = useSimStore((s) => s.setPcVisible)
 
-  // Load confirmed file paths into the store.
-  async function loadResults(resultPath: string, _creepPcresPath: string, pcprepPath?: string) {
-    const store = useSimStore.getState()
-
-    // 1. Fatigue JSON → Results panel / risk spheres
-    try {
-      const jsonStr = await invoke<string>('read_json_file', { path: resultPath })
-      setFatigueData(JSON.parse(jsonStr) as FatigueData)
-      store.setFatiguePath(resultPath)
-    } catch (e) {
-      console.error('[loadResults] fatigue JSON failed:', resultPath, e)
-    }
-
-    // 2. Full-assembly structural nodes from .pcprep (body / face_tag view).
-    //    Cap at 80k nodes so the IPC payload stays fast even for large assemblies
-    //    (3.6M-node meshes serialised in full would hang the UI for minutes).
-    //    PCB layer nodes are always kept; solder/component nodes are stride-sampled.
-    if (pcprepPath) {
-      store.setPcprepPath(pcprepPath)
-
-      // 2a. All-body nodes (body / face_tag colour mode)
-      try {
-        const allNodes = await invoke<Array<{ x: number; y: number; z: number; bodyName: string; faceTag: string }>>(
-          'read_pcprep_all_nodes', { pcprepPath, maxNodes: 80000 }
-        )
-        if (allNodes && allNodes.length > 0) {
-          setPcprepNodes(allNodes)
-        }
-      } catch (e) {
-        console.warn('[loadResults] pcprep all-nodes failed:', e)
-      }
-
-      // 2b. PCB trace nodes (metal_fraction colour mode — tiny, ~1k nodes)
-      try {
-        const raw = await invoke<Array<{ x: number; y: number; z: number; metalFraction: number; faceTag: string }>>(
-          'read_trace_map', { pcprepPath }
-        )
-        if (raw && raw.length > 0) setTraceNodes(raw)
-      } catch (e) {
-        console.warn('[loadResults] trace nodes failed:', e)
-      }
-    }
-
-    // 3. Activate point cloud once data is ready.
-    //    NOTE: the full per-node creep contour (_creep.pcres, 3.6 M nodes) is NOT
-    //    loaded here — serialising millions of records over Tauri IPC would freeze
-    //    the UI.  The solder-joint risk colouring comes from the fatigue JSON
-    //    (step 1); the 3D body overlay comes from pcprepNodes (step 2).
-    //    A future "Load Contour" action can stream the .pcres in chunks if needed.
-    store.setCreepPcresPath(_creepPcresPath)   // persist path for later use
-
-    const st = useSimStore.getState()
-    const hasData = st.pcprepNodes.length > 0 || st.traceNodes.length > 0
-    if (hasData) {
-      const mode = st.pcprepNodes.length > 0 ? 'body' : 'metal_fraction'
-      setPcColorMode(mode)
-      setPcVisible(true)
-    }
-  }
-
+  // ── handleSolve ────────────────────────────────────────────────────────────
+  // Kicks off the solver and exits immediately.
+  // Result loading is handled by the permanent solver://done listener in App.tsx
+  // which is always mounted and uses useSimStore.getState() (zero stale-closure risk).
   async function handleSolve() {
     setCtxMenu(null)
     updateSimCase(sim.id, { status: 'running' })
@@ -546,66 +552,6 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
     const globalPcprep    = useSimStore.getState().pcprepPath
     const effectivePcprep = sim.pcprepPath ?? globalPcprep ?? undefined
 
-    // ── Register solver://done listener BEFORE invoking ──────────────────────
-    // run_solver / run_solver_auto now return immediately and emit this event
-    // when the background solver thread finishes.  Registering before the
-    // invoke avoids any race where a very fast solver emits before we listen.
-    type DonePayload = {
-      simId: string; sessionId: string
-      fatiguePath?: string; pcprepPath?: string; error?: string
-    }
-    let cleanupListener: (() => void) | null = null
-
-    const listenerReady = listen<DonePayload>('solver://done', async (event) => {
-      if (event.payload.simId !== simId) return  // event for a different sim
-      cleanupListener?.()
-
-      const payload = event.payload
-      if (payload.error) {
-        // Solver errored — still scan filesystem; partial output may exist
-        console.warn('[solver://done] solver reported error:', payload.error)
-      }
-
-      // Scan the session folder — authoritative source of truth
-      try {
-        type SStatus = {
-          modelGlb: string | null; pcprep: string | null; thermalCsv: string | null
-          fatigueJson: string | null; creepPcres: string | null
-        }
-        setJobState({ status: 'running', message: 'Loading results…' })
-        const status = await invoke<SStatus>('get_session_status', { sessionId: payload.sessionId })
-
-        const resultPath  = status.fatigueJson ?? payload.fatiguePath ?? null
-        const pcprepFound = status.pcprep ?? payload.pcprepPath ?? effectivePcprep ?? null
-
-        if (resultPath) {
-          const creepPath = status.creepPcres
-            ?? resultPath.replace('_solder_fatigue.json', '_creep.pcres')
-
-          updateSimCase(simId, {
-            status: 'done', resultPath,
-            creepPcresPath: creepPath,
-            ...(pcprepFound ? { pcprepPath: pcprepFound } : {}),
-          })
-          useSimStore.getState().setActiveResultSimId(simId)
-          setJobState({ status: 'done', message: `"${sim.name}" solved ✔` })
-          void loadResults(resultPath, creepPath, pcprepFound ?? undefined)
-        } else {
-          updateSimCase(simId, { status: 'error' })
-          setJobState({
-            status: 'error',
-            message: payload.error
-              ? `Solver failed: ${payload.error}`
-              : 'Solve finished but no output files found — check rpim_solver.log.',
-          })
-        }
-      } catch (scanErr) {
-        updateSimCase(simId, { status: 'error' })
-        setJobState({ status: 'error', message: `Could not verify output files: ${scanErr}` })
-      }
-    }).then((fn) => { cleanupListener = fn; return fn })
-
-    // ── Start the solver (invoke returns immediately) ─────────────────────────
     try {
       if (effectivePcprep) {
         if (!sim.pcprepPath) updateSimCase(simId, { pcprepPath: effectivePcprep })
@@ -620,13 +566,12 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
             curve_name:  sim.standardKey ?? 'user-profile',
             profile_pts: sim.profile.map((p) => [p.time_min, p.temp_c]),
             n_cycles:    sim.nCycles,
-            pad_d_mm:    0.5,
-            solder_h_mm: 0.30,
+            pad_d_mm:    sim.padDiameter_mm  ?? 0.5,
+            solder_h_mm: sim.solderHeight_mm ?? 0.30,
           },
         })
         updateSimCase(simId, { pcsimPath })
         setJobState({ status: 'running', message: `"${sim.name}" solving in background…` })
-        // run_solver now returns immediately; result arrives via solver://done
         await invoke('run_solver', { simId, pcsimPath, sessionId: sid, simName })
 
       } else if (importedCvgPath) {
@@ -634,7 +579,14 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
         // run_solver_auto runs rpim_pc synchronously (fast), then solver in background.
         // It returns the pcprep path so we can show the body cloud right away.
         const pcprepPath = await invoke<string>('run_solver_auto', {
-          simId, cvgPath: importedCvgPath, sessionId: sid, simName,
+          simId,
+          cvgPath:    importedCvgPath,
+          sessionId:  sid,
+          simName,
+          ambientC:   sim.ambientTemp_c,
+          curveName:  sim.standardKey ?? 'user-profile',
+          profilePts: sim.profile.map((p) => [p.time_min, p.temp_c]),
+          nCycles:    sim.nCycles,
         })
         // Immediately load the pcprep so the point cloud appears while solver runs
         if (pcprepPath) {
@@ -650,20 +602,15 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
               setPcColorMode('body')
               setPcVisible(true)
             }
-          } catch { /* non-fatal */ }
+          } catch { /* non-fatal — App.tsx solver://done handler will load it */ }
           setJobState({ status: 'running', message: `"${sim.name}" solving in background…` })
         }
 
       } else {
-        await listenerReady
-        cleanupListener?.()
         updateSimCase(simId, { status: 'error' })
         setJobState({ status: 'error', message: 'No board file — import an IPC-2581 file first.' })
-        return
       }
     } catch (err) {
-      await listenerReady
-      cleanupListener?.()
       updateSimCase(simId, { status: 'error' })
       setJobState({ status: 'error', message: String(err) })
     }
@@ -721,6 +668,22 @@ function SimTreeItem({ sim }: { sim: SimulationCase }) {
             <span className="text-violet-400"><WaveIcon /></span>
             <span className="text-white/60 text-xs flex-1">Thermal Cycling</span>
             <span className="text-white/40 text-xs tabular-nums">{sim.nCycles} cycles</span>
+          </div>
+
+          {/* Solder alloy + geometry */}
+          <div className="flex items-center gap-1.5 px-2 py-1">
+            {/* solder drop icon */}
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" className="text-yellow-500/70 shrink-0">
+              <path d="M12 2C12 2 5 10 5 15a7 7 0 0014 0C19 10 12 2 12 2z"/>
+            </svg>
+            <span className="text-white/60 text-xs flex-1">
+              {sim.solderMaterial ?? 'SAC305'}
+            </span>
+            <span className="text-white/30 text-[10px] tabular-nums">
+              ⌀{(sim.padDiameter_mm ?? 0.5).toFixed(2)} mm
+              &nbsp;·&nbsp;
+              h {(sim.solderHeight_mm ?? 0.30).toFixed(2)} mm
+            </span>
           </div>
         </div>
       )}
@@ -781,20 +744,23 @@ export default function SimulationBrowser() {
     return () => window.removeEventListener('new-sim', handleNewSim)
   }, [handleNewSim])
 
-  // Also listen for job-progress events from Tauri to update sim status
+  // Listen for real-time solver progress lines emitted as job://progress events.
+  // rpim_solver prints:  "  Progress : N/M joints (X%) — ETA Ys"
+  // We forward these to the status pill for live feedback.
+  //
+  // NOTE: solver *completion* (status → done, result loading) is handled entirely
+  // by the permanent solver://done listener in App.tsx — not here.
   useEffect(() => {
-    const unlisten = listen<{ step: string; done: boolean; error?: string }>('job://progress', (ev) => {
-      if (ev.payload.step === 'solver' && ev.payload.done) {
-        // Mark the last running sim as done/error
-        useSimStore.getState().simCases
-          .filter((c) => c.status === 'running')
-          .forEach((c) =>
-            useSimStore.getState().updateSimCase(c.id, {
-              status: ev.payload.error ? 'error' : 'done',
-            })
-          )
+    const unlisten = listen<{ step: string; line: string; done: boolean; error?: string }>(
+      'job://progress',
+      (ev) => {
+        const line = ev.payload.line ?? ''
+        if (line.includes('joints') && (line.includes('%') || line.includes('ETA'))) {
+          const msg = line.trim().replace(/^Progress\s*:\s*/i, '')
+          useSimStore.getState().setJobState({ status: 'running', message: msg })
+        }
       }
-    }).then((fn) => fn)  // unlisten fn
+    ).then((fn) => fn)
     return () => { void unlisten.then((fn) => fn()) }
   }, [])
 

@@ -1,4 +1,4 @@
-import { Canvas, useThree } from '@react-three/fiber'
+import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, useGLTF, Environment, GizmoHelper, GizmoViewport, Html } from '@react-three/drei'
 import { Suspense, useEffect, useRef, useMemo } from 'react'
@@ -16,6 +16,7 @@ import type { RpimBodyEntry, RpimConfig } from '../data/materialLibrary'
 import { parseThermalCsv } from '../utils/parseThermalCsv'
 import PointCloudLayer from './PointCloudLayer'
 import ViewportLegend from './ViewportLegend'
+import AnimationControls from './AnimationControls'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -497,7 +498,7 @@ function CreepLoader() {
 
     invoke<CreepRec[]>('read_pcres', { path: creepPcresPath })
       .then((recs) => {
-        // Filter to Creep records only (file may contain Thermal records too)
+        // Filter to Creep records only (file may also contain Thermal records)
         const creepRecs = recs.filter((r): r is CreepRec => (r as any).type === 'creep')
         const nodes = creepRecs.map((r) => ({
           node_id: r.nodeId, body_name: r.bodyName,
@@ -505,11 +506,26 @@ function CreepLoader() {
           ux_um: r.uxUm, uy_um: r.uyUm, uz_um: r.uzUm,
           mag_um: r.magUm, dw_mpa: r.dwMpa,
         }))
-        setCreepNodes(nodes)
-        setPcColorMode('displacement_mag')
-        setPcVisible(true)
+
+        // ── CRITICAL: only update state when we actually have creep data ───────
+        // If we switch to 'displacement_mag' while creepNodes is empty,
+        // PointCloudLayer returns null (activeCount = 0) and the entire
+        // point cloud disappears — including any previously-visible body cloud.
+        if (nodes.length > 0) {
+          setCreepNodes(nodes)
+          setPcColorMode('displacement_mag')
+          setPcVisible(true)
+        } else {
+          console.warn(
+            '[CreepLoader] read_pcres succeeded but yielded 0 creep records.',
+            `Total records: ${recs.length}. Types present:`,
+            [...new Set(recs.map((r) => (r as any).type))],
+            'Path:', creepPcresPath,
+          )
+          // Leave pcColorMode and pcVisible as-is so the body cloud stays visible
+        }
       })
-      .catch((e) => console.warn('Could not load creep pcres on startup:', e))
+      .catch((e) => console.warn('[CreepLoader] Cannot load creep pcres:', e))
   }, [creepPcresPath, setCreepNodes, setPcColorMode, setPcVisible])
 
   return null
@@ -540,6 +556,64 @@ function TraceLoader() {
   return null
 }
 
+// ─── Camera fly-to ────────────────────────────────────────────────────────────
+//
+// When the user selects a solder joint (either by clicking in the 3D view or
+// from the ResultsPanel list), this component smoothly lerps the OrbitControls
+// target and the camera position toward the joint.
+//
+// Lives inside <Scene> so it has access to the R3F canvas context (camera,
+// controls) and can use useFrame.
+
+function CameraFlyTo() {
+  const selectedJoint = useSimStore((s) => s.selectedJoint)
+  const { camera, controls } = useThree()
+
+  const targetCamPos = useRef<THREE.Vector3 | null>(null)
+  const targetOrbit  = useRef<THREE.Vector3 | null>(null)
+
+  useEffect(() => {
+    if (!selectedJoint) return
+
+    const jx = selectedJoint.x_mm
+    const jy = selectedJoint.y_mm
+    const jz = 1.5   // solder sphere height above PCB top
+
+    // Orbit target = joint centre on the board surface
+    targetOrbit.current = new THREE.Vector3(jx, jy, jz)
+
+    // Camera: pull back ~40 mm above the joint and ~20 mm in the -Y direction
+    // so the joint appears in the lower-centre of the viewport.
+    targetCamPos.current = new THREE.Vector3(jx, jy - 20, jz + 42)
+  }, [selectedJoint])
+
+  useFrame(() => {
+    if (!targetCamPos.current || !targetOrbit.current) return
+
+    // Smooth exponential decay: ~0.07 per frame → reaches target in ~0.5 s at 60 fps
+    camera.position.lerp(targetCamPos.current, 0.07)
+
+    const ctrl = controls as any
+    if (ctrl?.target) {
+      ctrl.target.lerp(targetOrbit.current, 0.07)
+      ctrl.update()
+    }
+
+    // Snap when close enough (avoids jitter at rest)
+    if (camera.position.distanceTo(targetCamPos.current) < 0.8) {
+      camera.position.copy(targetCamPos.current)
+      if (ctrl?.target) {
+        ctrl.target.copy(targetOrbit.current)
+        ctrl.update()
+      }
+      targetCamPos.current = null
+      targetOrbit.current  = null
+    }
+  })
+
+  return null
+}
+
 // ─── Scene ────────────────────────────────────────────────────────────────────
 
 function Scene() {
@@ -559,6 +633,9 @@ function Scene() {
       <SolderJoints joints={joints} />
 
       {selectedJoint && <ArrowMarker joint={selectedJoint} />}
+
+      {/* Smooth camera fly-to when a joint is selected from ResultsPanel */}
+      <CameraFlyTo />
 
       <OrbitControls
         makeDefault
@@ -597,8 +674,10 @@ export default function Viewer3D() {
       >
         <Scene />
       </Canvas>
-      {/* In-viewport colour legend — HTML overlay, outside Canvas */}
+
+      {/* HTML overlays — rendered outside Canvas so they stay crisp */}
       <ViewportLegend />
+      <AnimationControls />
     </div>
   )
 }

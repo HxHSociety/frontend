@@ -10,6 +10,42 @@ import {
   type RpimBodyEntry,
 } from '../data/materialLibrary'
 
+// ─── Editable prop row ────────────────────────────────────────────────────────
+// Shows a numeric value; switches to an <input> in edit mode.
+
+function EditablePropRow({
+  label, value, unit, editMode, field,
+  onChange,
+}: {
+  label: string; value: number; unit?: string
+  editMode: boolean; field: string
+  onChange: (field: string, v: number) => void
+}) {
+  const formatted = (Math.abs(value) >= 1e4 || (Math.abs(value) < 0.001 && value !== 0))
+    ? value.toExponential(3)
+    : value.toLocaleString(undefined, { maximumSignificantDigits: 5 })
+
+  return (
+    <div className="flex justify-between items-baseline py-0.5 border-b border-white/5 last:border-0">
+      <span className="text-white/45 text-[10px] leading-snug">{label}</span>
+      {editMode ? (
+        <input
+          type="number"
+          defaultValue={value}
+          step="any"
+          onBlur={(e) => { const n = parseFloat(e.target.value); if (!isNaN(n)) onChange(field, n) }}
+          className="w-28 bg-[#0f0f1a] border border-violet-500/40 rounded px-1.5 py-0 text-[10px]
+                     text-white tabular-nums text-right focus:outline-none focus:border-violet-400"
+        />
+      ) : (
+        <span className="text-white/80 text-[10px] tabular-nums ml-2">
+          {formatted}{unit && <span className="text-white/35 ml-0.5">{unit}</span>}
+        </span>
+      )}
+    </div>
+  )
+}
+
 // ─── Inline icons ─────────────────────────────────────────────────────────────
 
 const LayersIcon = () => (
@@ -252,6 +288,45 @@ function MaterialDetail({
   bodies: RpimBodyEntry[]
 }) {
   const isSolder = mat.category === 'solder'
+  const [editMode, setEditMode] = useState(false)
+
+  const overrides    = useSimStore((s) => s.materialOverrides[mat.id] ?? {})
+  const setOverride  = useSimStore((s) => s.setMaterialOverride)
+  const clearOverride = useSimStore((s) => s.clearMaterialOverride)
+  const isModified   = Object.keys(overrides).length > 0
+
+  // Effective values: base library values merged with user overrides
+  const eff = { ...mat, ...overrides } as MaterialProps
+
+  function handleChange(field: string, value: number) {
+    setOverride(mat.id, { [field]: value } as Partial<MaterialProps>)
+  }
+
+  function epr(label: string, value: number, field: keyof MaterialProps, unit?: string) {
+    return (
+      <EditablePropRow
+        key={field}
+        label={label} value={value} unit={unit}
+        editMode={editMode}
+        field={field}
+        onChange={(f, v) => handleChange(f, v)}
+      />
+    )
+  }
+
+  function pr(label: string, value: number, unit?: string) {
+    const v = (Math.abs(value) >= 1e4 || (Math.abs(value) < 0.001 && value !== 0))
+      ? value.toExponential(3)
+      : value.toLocaleString(undefined, { maximumSignificantDigits: 5 })
+    return (
+      <div key={label} className="flex justify-between items-baseline py-0.5 border-b border-white/5 last:border-0">
+        <span className="text-white/45 text-[10px] leading-snug">{label}</span>
+        <span className="text-white/80 text-[10px] tabular-nums ml-2">
+          {v}{unit && <span className="text-white/35 ml-0.5">{unit}</span>}
+        </span>
+      </div>
+    )
+  }
 
   return (
     <div className="flex-1 overflow-y-auto text-xs">
@@ -262,8 +337,42 @@ function MaterialDetail({
           <span className={`text-[9px] px-1.5 py-0.5 rounded border font-medium uppercase tracking-wide ${MAT_CATEGORY_BG[mat.category]}`}>
             {mat.category}
           </span>
+          {isModified && (
+            <span className="text-[9px] px-1.5 py-0.5 rounded border font-medium text-amber-300 bg-amber-500/15 border-amber-500/30">
+              modified
+            </span>
+          )}
         </div>
-        <div className="text-white/35 text-[10px]">Material ID: {mat.id}</div>
+        <div className="flex items-center justify-between">
+          <span className="text-white/35 text-[10px]">Material ID: {mat.id}</span>
+          <div className="flex items-center gap-1.5">
+            {isModified && (
+              <button
+                onClick={() => { clearOverride(mat.id); setEditMode(false) }}
+                className="text-[9px] text-white/30 hover:text-red-400 transition-colors"
+                title="Reset to library defaults"
+              >
+                ↺ Reset
+              </button>
+            )}
+            <button
+              onClick={() => setEditMode(!editMode)}
+              className={`text-[9px] px-2 py-0.5 rounded transition-colors ${
+                editMode
+                  ? 'bg-violet-600/30 text-violet-300 border border-violet-500/40'
+                  : 'text-white/40 hover:text-white/70 border border-white/15 hover:border-white/30'
+              }`}
+            >
+              {editMode ? '✔ Done' : '✎ Edit'}
+            </button>
+          </div>
+        </div>
+        {editMode && (
+          <p className="text-amber-400/60 text-[9px] mt-1.5 leading-relaxed">
+            Property overrides apply to new simulations.
+            {isSolder && ' Darveaux/Anand changes require a solver rebuild.'}
+          </p>
+        )}
       </div>
 
       {/* Bodies assigned to this material */}
@@ -293,62 +402,57 @@ function MaterialDetail({
 
       {/* Structural */}
       <Section title="Structural">
-        <PropRow label="Density"  value={mat.density_kg_m3}  unit="kg/m³" />
-        <PropRow label="E_x"      value={mat.ex_gpa}          unit="GPa" />
-        {(mat.ey_gpa !== mat.ex_gpa || mat.ez_gpa !== mat.ex_gpa) && (
-          <>
-            <PropRow label="E_y"  value={mat.ey_gpa}          unit="GPa" />
-            <PropRow label="E_z"  value={mat.ez_gpa}          unit="GPa" />
-          </>
-        )}
-        <PropRow label="ν_xy"     value={mat.nu_xy} />
-        <PropRow label="G"        value={mat.g_gpa}            unit="GPa" />
-        <PropRow label="CTE_x"    value={mat.cte_x_ppm_k}     unit="ppm/K" />
-        {mat.cte_z_ppm_k !== mat.cte_x_ppm_k && (
-          <PropRow label="CTE_z"  value={mat.cte_z_ppm_k}     unit="ppm/K" />
-        )}
+        {epr('Density', eff.density_kg_m3, 'density_kg_m3', 'kg/m³')}
+        {epr('E_x',     eff.ex_gpa,         'ex_gpa',        'GPa')}
+        {(eff.ey_gpa !== eff.ex_gpa || eff.ez_gpa !== eff.ex_gpa || editMode) && (<>
+          {epr('E_y',   eff.ey_gpa,         'ey_gpa',        'GPa')}
+          {epr('E_z',   eff.ez_gpa,         'ez_gpa',        'GPa')}
+        </>)}
+        {epr('ν_xy',    eff.nu_xy,          'nu_xy')}
+        {epr('G',       eff.g_gpa,          'g_gpa',         'GPa')}
+        {epr('CTE_x',   eff.cte_x_ppm_k,   'cte_x_ppm_k',   'ppm/K')}
+        {(eff.cte_z_ppm_k !== eff.cte_x_ppm_k || editMode) &&
+          epr('CTE_z',  eff.cte_z_ppm_k,   'cte_z_ppm_k',   'ppm/K')}
       </Section>
 
       {/* Thermal */}
       <Section title="Thermal">
-        <PropRow label="Conductivity k" value={mat.k_w_mk}   unit="W/m·K" />
-        <PropRow label="Heat capacity"  value={mat.cp_j_kgk} unit="J/kg·K" />
+        {epr('Conductivity k', eff.k_w_mk,   'k_w_mk',   'W/m·K')}
+        {epr('Heat capacity',  eff.cp_j_kgk, 'cp_j_kgk', 'J/kg·K')}
       </Section>
 
       {/* Electrical */}
-      {(mat.conductivity_s_m > 0 || mat.er !== 1 || mat.loss_tangent > 0) && (
+      {(eff.conductivity_s_m > 0 || eff.er !== 1 || eff.loss_tangent > 0) && (
         <Section title="Electrical">
-          {mat.conductivity_s_m > 0 && (
-            <PropRow label="Conductivity σ" value={mat.conductivity_s_m} unit="S/m" />
-          )}
-          {mat.er !== 1 && <PropRow label="Rel. permittivity εᵣ" value={mat.er} />}
-          {mat.loss_tangent > 0 && <PropRow label="Loss tangent" value={mat.loss_tangent} />}
+          {eff.conductivity_s_m > 0 && pr('Conductivity σ', eff.conductivity_s_m, 'S/m')}
+          {eff.er !== 1           && pr('Rel. permittivity εᵣ', eff.er)}
+          {eff.loss_tangent > 0   && pr('Loss tangent', eff.loss_tangent)}
         </Section>
       )}
 
       {/* Anand / Darveaux — solder only */}
-      {isSolder && mat.anand_s0_mpa > 0 && (
+      {isSolder && eff.anand_s0_mpa > 0 && (
         <Section title="Anand Viscoplasticity">
-          <PropRow label="s₀"   value={mat.anand_s0_mpa}   unit="MPa" />
-          <PropRow label="Q/R"  value={mat.anand_q_r_k}    unit="K" />
-          <PropRow label="A"    value={mat.anand_a_s}       unit="s⁻¹" />
-          <PropRow label="ξ"    value={mat.anand_xi} />
-          <PropRow label="m"    value={mat.anand_m} />
-          <PropRow label="h₀"   value={mat.anand_h0_mpa}   unit="MPa" />
-          <PropRow label="ŝ"    value={mat.anand_shat_mpa} unit="MPa" />
-          <PropRow label="n"    value={mat.anand_n} />
-          <PropRow label="a"    value={mat.anand_a} />
+          {epr('s₀',  eff.anand_s0_mpa,   'anand_s0_mpa',   'MPa')}
+          {epr('Q/R', eff.anand_q_r_k,    'anand_q_r_k',    'K')}
+          {epr('A',   eff.anand_a_s,       'anand_a_s',       's⁻¹')}
+          {epr('ξ',   eff.anand_xi,        'anand_xi')}
+          {epr('m',   eff.anand_m,         'anand_m')}
+          {epr('h₀',  eff.anand_h0_mpa,   'anand_h0_mpa',   'MPa')}
+          {epr('ŝ',   eff.anand_shat_mpa, 'anand_shat_mpa', 'MPa')}
+          {epr('n',   eff.anand_n,         'anand_n')}
+          {epr('a',   eff.anand_a,         'anand_a')}
         </Section>
       )}
-      {isSolder && mat.darveaux_k1 > 0 && (
+      {isSolder && eff.darveaux_k1 !== 0 && (
         <Section title="Darveaux (Nf model)">
-          <PropRow label="K₁"   value={mat.darveaux_k1} />
-          <PropRow label="K₂"   value={mat.darveaux_k2} />
-          <PropRow label="K₃"   value={mat.darveaux_k3} />
-          <PropRow label="K₄"   value={mat.darveaux_k4} />
+          {epr('K₁', eff.darveaux_k1, 'darveaux_k1')}
+          {epr('K₂', eff.darveaux_k2, 'darveaux_k2')}
+          {epr('K₃', eff.darveaux_k3, 'darveaux_k3')}
+          {epr('K₄', eff.darveaux_k4, 'darveaux_k4')}
           <p className="text-white/25 text-[9px] mt-1 leading-relaxed">
-            N_a = K₁ · ΔW^K₂ · e^(K₃/kT)<br />
-            N_f = N_a + K₄ · (Ā/da_dn)
+            N₀ = K₁ · ΔW^K₂ &nbsp;(crack initiation cycles)<br />
+            da/dN = K₃ · ΔW^K₄ [mm/cycle]
           </p>
         </Section>
       )}
