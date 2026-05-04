@@ -75,24 +75,7 @@ const ChevronDownIcon = ({ open }: { open: boolean }) => (
   </svg>
 )
 
-// ─── Prop row ─────────────────────────────────────────────────────────────────
-// (Reserved for future read-only display; currently superseded by epr())
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function _PropRow({ label, value, unit }: { label: string; value: string | number; unit?: string }) {
-  const v = typeof value === 'number'
-    ? (Math.abs(value) >= 1e4 || (Math.abs(value) < 0.001 && value !== 0))
-      ? value.toExponential(3)
-      : value.toLocaleString(undefined, { maximumSignificantDigits: 5 })
-    : value
-  return (
-    <div className="flex justify-between items-baseline py-0.5 border-b border-white/5 last:border-0">
-      <span className="text-white/45 text-[10px] leading-snug">{label}</span>
-      <span className="text-white/80 text-[10px] tabular-nums ml-2">
-        {v}{unit && <span className="text-white/35 ml-0.5">{unit}</span>}
-      </span>
-    </div>
-  )
-}
+// ─── Prop row helper removed — superseded by inline epr() rendering ──────────
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(true)
