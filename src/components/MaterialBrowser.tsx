@@ -76,8 +76,9 @@ const ChevronDownIcon = ({ open }: { open: boolean }) => (
 )
 
 // ─── Prop row ─────────────────────────────────────────────────────────────────
-
-function PropRow({ label, value, unit }: { label: string; value: string | number; unit?: string }) {
+// (Reserved for future read-only display; currently superseded by epr())
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+function _PropRow({ label, value, unit }: { label: string; value: string | number; unit?: string }) {
   const v = typeof value === 'number'
     ? (Math.abs(value) >= 1e4 || (Math.abs(value) < 0.001 && value !== 0))
       ? value.toExponential(3)
