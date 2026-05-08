@@ -1,6 +1,6 @@
 import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
-import { OrbitControls, useGLTF, Environment, GizmoHelper, GizmoViewport, Html } from '@react-three/drei'
+import { OrbitControls, useGLTF, GizmoHelper, GizmoViewport, Html } from '@react-three/drei'
 import { Suspense, useEffect, useRef, useMemo } from 'react'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import * as THREE from 'three'
@@ -647,7 +647,16 @@ function Scene() {
 
       <PointCloudLayer />
 
-      <Environment preset="city" background={false} />
+      {/* Studio-style lighting — replaces drei's <Environment preset="city" />
+          which fetches potsdamer_platz_1k.hdr from raw.githubusercontent.com,
+          blocked by the production CSP. These lights give clean illumination
+          for FR4/copper/solder materials without any external asset fetch. */}
+      <ambientLight intensity={0.45} />
+      <directionalLight position={[10, 12, 8]} intensity={0.85} castShadow={false} />
+      <directionalLight position={[-8, -6, -4]} intensity={0.35} />
+      <directionalLight position={[0, -10, 4]} intensity={0.25} />
+      <hemisphereLight args={['#dce3ee', '#1a2030', 0.4]} />
+
       <GizmoHelper alignment="bottom-right" margin={[80, 80]}>
         <GizmoViewport />
       </GizmoHelper>
