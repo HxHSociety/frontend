@@ -6,12 +6,15 @@
  * or `null` when already up-to-date / check failed.
  */
 import { useEffect, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke, backend } from '../api'
 
 export function useUpdateCheck() {
   const [newVersion, setNewVersion] = useState<string | null>(null)
 
   useEffect(() => {
+    // Updates are a desktop-installer concern; the web app is always current.
+    if (backend.kind !== 'tauri') return
+
     // Delay the check so it doesn't compete with startup IO
     const timer = setTimeout(async () => {
       try {

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from '../api'
 import { useSimStore, type TraceNode } from '../stores/simStore'
 import {
   MATERIAL_LIBRARY,

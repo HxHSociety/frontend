@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from '../api'
 import PointCloudDialog from './PointCloudDialog'
 import { useSimStore } from '../stores/simStore'
 import type { RpimConfig } from '../data/materialLibrary'
@@ -10,6 +10,8 @@ interface MenuBarProps {
 }
 
 // ─── component ────────────────────────────────────────────────────────────────
+
+const call = invoke as (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
 
 export default function MenuBar({ onNew, onImport }: MenuBarProps) {
   const [openMenu,     setOpenMenu]     = useState<string | null>(null)
@@ -47,25 +49,12 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
     onNew()
   }
 
-  // ── import IPC-2581 (.cvg) via native file picker ─────────────
-  // Resolve the best available Tauri invoke at call time (not import time) so
-  // the check survives any WebView2 script-injection timing edge cases.
-  function getTauriInvoke(): (cmd: string, args?: Record<string, unknown>) => Promise<unknown> {
-    const g = window as any
-    // window.__TAURI_INTERNALS__ — standard Tauri v2 IPC bridge (always present)
-    if (g.__TAURI_INTERNALS__?.invoke) return g.__TAURI_INTERNALS__.invoke.bind(g.__TAURI_INTERNALS__)
-    // window.__TAURI__.core.invoke — set by withGlobalTauri: true in tauri.conf.json
-    if (g.__TAURI__?.core?.invoke)    return g.__TAURI__.core.invoke.bind(g.__TAURI__.core)
-    // Imported @tauri-apps/api/core — works when __TAURI_INTERNALS__ is populated
-    return invoke as (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
-  }
-
+  // ── import IPC-2581 (.cvg): native picker on desktop, upload in the browser ──
   async function handleImport() {
-    const tauriInvoke = getTauriInvoke()
     try {
       setJobState({ status: 'running', message: 'Opening file picker…' })
 
-      const selectedPath = await tauriInvoke('pick_file') as string | null
+      const selectedPath = await call('pick_file') as string | null
       if (!selectedPath) {
         setJobState({ status: 'idle', message: '' })
         return
@@ -78,12 +67,12 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
       setImportedCvg(selectedPath, name)
 
       // Always create a new session for each import
-      const dirs = await tauriInvoke('new_session') as { sessionId: string }
+      const dirs = await call('new_session') as { sessionId: string }
       const sid  = dirs.sessionId
       useSimStore.getState().setSessionId(sid)
 
       setJobState({ status: 'running', message: `Converting ${name} → model.glb…` })
-      const glbPath = await tauriInvoke('run_import', { cvgPath: selectedPath, sessionId: sid }) as string
+      const glbPath = await call('run_import', { cvgPath: selectedPath, sessionId: sid }) as string
       useSimStore.getState().setModelPath(glbPath)
 
       // Switch to main viewer only after GLB is ready
@@ -109,12 +98,11 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
     const store = useSimStore.getState()
     if (!store.importedCvgPath) return
 
-    const tauriInvoke = getTauriInvoke()
 
     // Ensure a session exists (import always creates one, but guard anyway)
     let sid = store.sessionId
     if (!sid) {
-      const dirs = await tauriInvoke('new_session') as { sessionId: string }
+      const dirs = await call('new_session') as { sessionId: string }
       sid = dirs.sessionId
       store.setSessionId(sid)
     }
@@ -126,13 +114,13 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
     // (e.g. post-processing step fails). We treat the filesystem as the
     // authoritative source of truth rather than the exit code.
     try {
-      const result = await tauriInvoke('run_generate_pc', {
+      const result = await call('run_generate_pc', {
         cvgPath: store.importedCvgPath, configJson, sessionId: sid,
       }) as { pcprepPath: string; configPath: string; materialsPath: string }
 
       // Load body→material config written by rpim_pc (best-effort)
       try {
-        const configStr = await tauriInvoke('read_json_file', { path: result.configPath }) as string
+        const configStr = await call('read_json_file', { path: result.configPath }) as string
         store.setRpimConfig(JSON.parse(configStr) as RpimConfig)
       } catch { /* non-fatal */ }
     } catch (err) {
@@ -146,7 +134,7 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
         fatigueJson: string | null; creepPcres: string | null
       }
       setJobState({ status: 'running', message: 'Scanning for point cloud files…' })
-      const status = await tauriInvoke('get_session_status', { sessionId: sid }) as SStatus
+      const status = await call('get_session_status', { sessionId: sid }) as SStatus
 
       if (!status.pcprep) {
         setJobState({ status: 'error', message: 'Point cloud generation failed — no .pcprep found. Check rpim_pc.log.' })
@@ -161,7 +149,7 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
       // section → gives us PCB layers + solder joints + components in one array.
       let allNodeCount = 0
       try {
-        const allNodes = await tauriInvoke('read_pcprep_all_nodes', {
+        const allNodes = await call('read_pcprep_all_nodes', {
           pcprepPath: status.pcprep,
           maxNodes: 80000,   // cap IPC payload — 80k nodes is plenty for visualisation
         }) as Array<{ x: number; y: number; z: number; bodyName: string; faceTag: string }>
@@ -177,7 +165,7 @@ export default function MenuBar({ onNew, onImport }: MenuBarProps) {
       // *PCB_POINT_CLOUD sections only — used for the copper-density overlay.
       let traceCount = 0
       try {
-        const raw = await tauriInvoke('read_trace_map', { pcprepPath: status.pcprep }) as Array<{
+        const raw = await call('read_trace_map', { pcprepPath: status.pcprep }) as Array<{
           x: number; y: number; z: number; metalFraction: number; faceTag: string
         }>
         if (raw && raw.length > 0) {

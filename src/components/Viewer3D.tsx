@@ -2,7 +2,7 @@ import { Canvas, useThree, useFrame } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import { OrbitControls, useGLTF, GizmoHelper, GizmoViewport, Html } from '@react-three/drei'
 import { Suspense, useEffect, useRef, useMemo } from 'react'
-import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { assetUrl, invoke } from '../api'
 import * as THREE from 'three'
 import {
   useSimStore,
@@ -43,7 +43,7 @@ function leafNode(mesh: THREE.Mesh, ...prefixes: string[]): AssemblyNode {
 
 function PcbModel() {
   const modelPath = useSimStore((s) => s.modelPath)
-  const url = useMemo(() => modelPath ? convertFileSrc(modelPath) : '/model.glb', [modelPath])
+  const url = useMemo(() => modelPath ? assetUrl(modelPath) : '/model.glb', [modelPath])
   const { scene, nodes } = useGLTF(url)
   const { camera, controls } = useThree()
 

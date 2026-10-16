@@ -1,6 +1,5 @@
 import { useState, useEffect, Component, type ReactNode, type ErrorInfo } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { invoke, listen, backend } from './api'
 import Toolbar    from './components/Toolbar'
 import LeftPanel  from './components/LeftPanel'
 import Viewer3D   from './components/Viewer3D'
@@ -55,8 +54,8 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, EBState> {
 // of the Tauri native window.  The IPC bridge (__TAURI_INTERNALS__) is only
 // injected by the Tauri WebView — without it, no Rust commands work.
 function NotTauriWarning() {
-  const isTauri = !!(window as any).__TAURI_INTERNALS__
-  if (isTauri) return null
+  // Desktop window or a configured cloud API both count as a working backend.
+  if (backend.kind !== 'none') return null
   return (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-sm">
       <div className="bg-[#1a1a2e] border border-amber-500/60 rounded-xl p-8 max-w-md text-center shadow-2xl">
